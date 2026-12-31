@@ -170,47 +170,38 @@ fn spellings_cap(query_len: usize, found: &Found, caps: Caps) -> usize {
     }
 }
 
-/// Order the collected suggestions (any exact match first, then descending
-/// percentile) and drop duplicate `expr_index`es, keeping the exact match when
-/// one is present.
-fn finish(mut suggestions: Vec<Suggestion>, found_index: Option<u32>) -> Vec<Suggestion> {
+/// Order the collected suggestions: any exact match first, then descending
+/// percentile. Of those with the same `expr_index` only the first is kept.
+fn finish(mut suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
     suggestions.sort();
-    if let Some(found_index) = found_index {
-        suggestions.dedup_by(|a, b| {
-            !a.is_match() && (a.expr_index == found_index || a.expr_index == b.expr_index)
-        });
-    } else {
-        suggestions.dedup_by_key(|v| v.expr_index);
-    }
+    let mut seen = Vec::with_capacity(suggestions.len());
+    suggestions.retain(|s| {
+        let is_new = !seen.contains(&s.expr_index);
+        seen.push(s.expr_index);
+        is_new
+    });
     suggestions
 }
 
 impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
-    /// Resolve the exact match for `chars`: the matched node (if any), its
-    /// `expr_index`, the match classification that sizes the spelling cap, and
-    /// the seed suggestion list — a single `Matching` when the query is itself a
+    /// Resolve the exact match for `chars`: the matched node (if any), the match
+    /// classification that sizes the spelling cap, and the seed suggestion list — a single `Matching` when the query is itself a
     /// word, otherwise empty. Shared by all three searchers.
-    fn exact_match(
-        &self,
-        chars: &[char],
-    ) -> (Option<NodeRef<'a, V>>, Option<u32>, Found, Vec<Suggestion>) {
+    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a, V>>, Found, Vec<Suggestion>) {
         let found = self.find(chars);
-        // One rank query resolves both the index and the seed `Matching`.
-        let word_value = found.as_ref().and_then(|f| f.word_value());
-        let found_index = word_value.map(|(_, expr_index)| expr_index);
         let match_type = Found::from(&found);
-        let suggestions = match word_value {
+        let suggestions = match found.as_ref().and_then(|f| f.word_value()) {
             Some((percentile, expr_index)) => vec![Suggestion::matching(percentile, expr_index)],
             None => vec![],
         };
-        (found, found_index, match_type, suggestions)
+        (found, match_type, suggestions)
     }
 
     /// The full as-you-type result: the exact match, fuzzy spelling corrections
     /// ([`Self::dist_search`]) and frequency-ranked completions
     /// ([`Self::freq_search`]) merged into one ranked, de-duplicated list. When
     /// the query is not an exact prefix, completions are seeded from the distance
-    /// walk's `altpaths` so a typo like `blla` still completes to `alltid`. For
+    /// walk's `altpaths` so a typo like `blla` still completes to `allas`. For
     /// one job at a time use [`Self::completions_with_ledger`] (completion-only)
     /// or [`Self::corrections_with_ledger`] (fuzzy-only).
     pub fn suggestions_with_ledger<F, L: Ledger>(
@@ -224,7 +215,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         F: Fn(u32) -> bool,
     {
         let chars: Vec<char> = search.chars().collect();
-        let (found, found_index, match_type, mut suggestions) = self.exact_match(&chars);
+        let (found, match_type, mut suggestions) = self.exact_match(&chars);
 
         let mut spellings = MaxArr::with_capacity(spellings_cap(chars.len(), &match_type, caps));
         let mut altpaths = MaxArr::with_capacity(3);
@@ -237,20 +228,24 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         );
         suggestions.extend(spellings.into_iter());
 
+        let mut extensions = MaxArr::with_capacity(6usize.saturating_sub(suggestions.len()));
+        // a correction can also be a completion, and would take the place of another word
+        let is_new = |expr_index| {
+            suggestions.iter().all(|s| s.expr_index != expr_index) && is_candidate(expr_index)
+        };
         if let Some(start) = found.as_ref().and_then(|n| n.children()) {
-            let mut extensions = MaxArr::with_capacity(6usize.saturating_sub(suggestions.len()));
-            start.freq_search(&is_candidate, &mut extensions, search, ledger);
-            suggestions.extend(extensions.into_iter());
+            start.freq_search(&is_new, &mut extensions, search, ledger);
         } else {
-            let mut extensions = MaxArr::with_capacity(6usize.saturating_sub(suggestions.len()));
             for altpath in altpaths.into_iter() {
-                altpath
-                    .node
-                    .freq_search(&is_candidate, &mut extensions, &altpath.path, ledger);
+                // `freq_search` also searches the siblings of its node, so it can't start at the
+                // corrected one: `alle` isn't a completion of `alla`
+                if let Some(start) = altpath.node.children() {
+                    start.freq_search(&is_new, &mut extensions, &altpath.path, ledger);
+                }
             }
-            suggestions.extend(extensions.into_iter());
         }
-        finish(suggestions, found_index)
+        suggestions.extend(extensions.into_iter());
+        finish(suggestions)
     }
 
     /// Fuzzy spelling corrections only: the exact match (when the query is a
@@ -269,7 +264,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         F: Fn(u32) -> bool,
     {
         let chars: Vec<char> = search.chars().collect();
-        let (_found, found_index, match_type, mut suggestions) = self.exact_match(&chars);
+        let (_found, match_type, mut suggestions) = self.exact_match(&chars);
 
         let mut spellings = MaxArr::with_capacity(spellings_cap(chars.len(), &match_type, caps));
         // Corrections never seed completions, so the altpath collector is a
@@ -284,7 +279,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         );
         suggestions.extend(spellings.into_iter());
 
-        finish(suggestions, found_index)
+        finish(suggestions)
     }
 
     /// Prefix completions only: the highest-frequency words extending `prefix`,
@@ -304,7 +299,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         F: Fn(u32) -> bool,
     {
         let chars: Vec<char> = prefix.chars().collect();
-        let (found, _found_index, _match_type, seed) = self.exact_match(&chars);
+        let (found, _match_type, seed) = self.exact_match(&chars);
 
         // The exact word (when `prefix` is itself a word) competes for a slot by
         // its own frequency — exactly like the rival pruning-radix-trie and the

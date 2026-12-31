@@ -9,6 +9,9 @@ use std::ops::Deref;
 pub type TracePath = String;
 
 impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+    /// Selects the words with the highest percentile, among this node, its next siblings and
+    /// everything below them.
+    ///
     /// searches so that the node arr is read sequentially (though with jumps)
     pub fn freq_search<F, L: Ledger>(
         &self,
@@ -38,7 +41,9 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
 
                 let keep = if let Some((percentile, expr_index)) = childcursor.word_value() {
                     if Some(percentile) > selector.min_value() {
-                        if is_candidate(expr_index) {
+                        // it can be found from two corrections, `about` from both `abou` and `about`
+                        let is_new = selector.iter().all(|s| s.expr_index != expr_index);
+                        if is_new && is_candidate(expr_index) {
                             selector.add(Suggestion::extension(percentile, expr_index));
                             WordKept
                         } else {
