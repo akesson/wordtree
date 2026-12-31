@@ -317,6 +317,12 @@ fn is_start_of() {
         ("ona", "ọ\u{300}nà"),
         ("ọ\u{300}n", "ọ\u{300}nà"),
         ("한", "한국"),
+        ("한구", "한국"),
+        ("하", "한국"),
+        ("viêt", "việt"),
+        ("viẹt", "việt"),
+        ("İ", "istanbul"),
+        ("IS", "ısı"),
     ] {
         assert!(crate::is_start_of(typed, word), "{typed} {word}");
     }
@@ -327,6 +333,9 @@ fn is_start_of() {
         ("eleves", "élève"),
         ("o\u{300}", "ona"),
         ("a", ""),
+        ("한가", "한국"),
+        ("ł", "lodz"),
+        ("viét", "việt"),
         ("हि", "हा"),
     ] {
         assert!(!crate::is_start_of(typed, word), "{typed} {word}");

@@ -1,6 +1,9 @@
 use super::{NodeRef, Suggestion};
 use std::{cmp::Reverse, ops::Deref};
-use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
+use unicode_normalization::{
+    UnicodeNormalization,
+    char::{canonical_combining_class, decompose_canonical},
+};
 
 /// The letter that has to be typed for `c`: `É` can be typed as `e`, and the curly
 /// apostrophe as the straight one.
@@ -56,17 +59,18 @@ pub fn plain_text(text: &str) -> String {
 }
 
 /// If the text could be the start of the word. Upper case doesn't matter and accents can be left out:
-/// `eleve` and `élè` are the start of `élève`, but `é` isn't the start of `ensemble`.
+/// `eleve` and `élè` are the start of `élève`, but `é` isn't the start of `ensemble`. The last letter
+/// can be unfinished, as `한구` when `한국` is typed.
 pub fn is_start_of(typed: &str, word: &str) -> bool {
     let is_accent = |c: char| canonical_combining_class(c) >= 200;
-    let mut word = word.chars().peekable();
-    typed.chars().all(|typed| {
-        // not all letters with accents are a single character, for example in `ọ̀nà`
-        while !is_accent(typed) && word.next_if(|c| is_accent(*c)).is_some() {}
-        word.next().is_some_and(|c| {
-            let base = base_letter(typed);
-            base_letter(c) == base && (lower(plain(typed)) == base || is_same_letter(typed, c))
-        })
+    let mut word = word.nfd().peekable();
+    // the Turkish upper case of `i`, where the dot isn't an accent
+    let typed = typed.chars().map(|c| if c == 'İ' { 'i' } else { c });
+    typed.nfd().all(|typed| {
+        while word.next_if(|c| is_accent(*c) && *c != typed).is_some() {}
+        // some letters, like `ł`, have an accent that isn't a character of its own
+        word.next()
+            .is_some_and(|c| is_same_letter(typed, c) || base_letter(c) == lower(plain(typed)))
     })
 }
 
