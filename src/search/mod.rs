@@ -13,8 +13,8 @@ use std::ops::Deref;
 use super::NodeRef;
 use ledger::{KeepDecision, SearchDecision};
 use maxarr::{MaxArr, MaxVal};
-pub use similar::plain_text;
 use similar::{Compare, SimilarNode};
+pub use similar::{is_start_of, plain_text};
 pub use suggestion::Suggestion;
 
 pub type LedgerLine = ledger::LedgerLine;
@@ -229,8 +229,12 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         let (starts, compare) = if similar {
             (self.find_similar(&chars), Compare::similar(&chars))
         } else {
-            let as_typed = true;
-            let exact = found.map(|node| SimilarNode { node, as_typed });
+            let (as_typed, same_letters) = (true, true);
+            let exact = found.map(|node| SimilarNode {
+                node,
+                as_typed,
+                same_letters,
+            });
             (exact.into_iter().collect(), Compare::Exact)
         };
         let is_known = starts.iter().any(|start| start.as_typed);
@@ -403,7 +407,11 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         out
     }
 
+    /// `None` for an empty text, as no node stands for it: this one is already the first letter.
     pub fn find(&self, chars: &[char]) -> Option<NodeRef<'a, V>> {
+        if chars.is_empty() {
+            return None;
+        }
         let mut cursor = self.clone();
         let mut to_find = chars.len();
 
