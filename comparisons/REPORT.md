@@ -75,7 +75,7 @@ definition).
 
 | engine | avg results returned | avg recall of full DL≤1 set |
 | ------ | -------------------: | --------------------------: |
-| wordtree (suggestions, default) | 5.4 | 87% |
+| wordtree (suggestions, default) | 6.2 | 87% |
 | wordtree (corrections, exhaustive) | 5.6 | 100% |
 | symspell | 5.6 | 100% |
 | fst-lev | 5.2 | 85% |
@@ -84,7 +84,7 @@ definition).
 
 | engine | recall@5 |
 | ------ | -------: |
-| wordtree (suggestions) | 64% |
+| wordtree (suggestions) | 67% |
 | wordtree (completions) | 80% |
 | pruning-trie | 74% |
 
@@ -102,7 +102,7 @@ definition).
 
 | engine | avg results returned | avg recall of full DL≤1 set |
 | ------ | -------------------: | --------------------------: |
-| wordtree (suggestions, default) | 4.9 | 98% |
+| wordtree (suggestions, default) | 5.1 | 98% |
 | wordtree (corrections, exhaustive) | 2.3 | 100% |
 | symspell | 2.3 | 100% |
 | fst-lev | 2.1 | 78% |
@@ -111,7 +111,7 @@ definition).
 
 | engine | recall@5 |
 | ------ | -------: |
-| wordtree (suggestions) | 68% |
+| wordtree (suggestions) | 72% |
 | wordtree (completions) | 96% |
 | pruning-trie | 93% |
 
@@ -165,7 +165,7 @@ pinning the typed word at slot 1 would waste a top-5 slot on a word the user
 already typed. Ranked by its own frequency — as the pruning trie and the oracle
 do — completions recall@5 is **80% (en) / 96% (sv), ahead of the pruning trie
 (74 / 93)**. The combined `suggestions()` splits the same result budget with
-spelling corrections, which is why its recall@5 (64% en / 68% sv) trails the
+spelling corrections, which is why its recall@5 (67% en / 72% sv) trails the
 autocomplete-only `completions()`.
 
 ---

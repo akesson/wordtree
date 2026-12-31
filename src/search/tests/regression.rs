@@ -5,6 +5,7 @@
 //! target as an autocomplete Extension, not a Spelling).
 
 use super::{SV, sv_rows};
+use crate::{Caps, TreeFn};
 
 #[derive(Clone, Copy)]
 enum Edit {
@@ -56,13 +57,6 @@ fn sample_words(n: usize) -> Vec<String> {
     rows.into_iter().take(n).map(|(w, _)| w).collect()
 }
 
-fn all_words(q: &str) -> Vec<String> {
-    super::suggestions_of(&SV.0, q)
-        .into_iter()
-        .map(|(_, w, _)| w)
-        .collect()
-}
-
 /// (recalled, total) for one edit kind over the sample.
 fn recall(kind: Edit, words: &[String]) -> (usize, usize) {
     let mut hits = 0;
@@ -70,7 +64,7 @@ fn recall(kind: Edit, words: &[String]) -> (usize, usize) {
     for w in words {
         if let Some(typo) = apply_edit(w, kind) {
             total += 1;
-            if all_words(&typo).iter().any(|g| g == w) {
+            if all_words(&SV.0, &typo).iter().any(|g| g == w) {
                 hits += 1;
             }
         }
@@ -116,4 +110,85 @@ fn apple_example_corrects_all_four_edit_kinds() {
         words("appale").contains(&"apple".to_string()),
         "insert (was broken)"
     );
+}
+
+/// Only the words that start with the corrected text are completions of it.
+#[test]
+fn siblings_of_a_correction_are_not_completions() {
+    let tree = super::tree_of(&[
+        ("algeria", 500, 1),
+        ("algerian", 400, 2),
+        ("algerie", 900, 3),
+        ("algeripithecus", 800, 4),
+    ]);
+    assert_eq!(all_words(&tree, "algeira"), ["algeria", "algerian"]);
+}
+
+/// `abot` is one edit from both `abou` and `about`, so `about` is a correction and
+/// a completion. `above` is as frequent, so it was sorted between them.
+#[test]
+fn a_correction_is_not_repeated_as_a_completion() {
+    let tree = super::tree_of(&[
+        ("about", 900, 1),
+        ("above", 900, 2),
+        ("abbot", 900, 3),
+        ("abouts", 100, 4),
+    ]);
+    assert_eq!(
+        sorted(all_words(&tree, "abot")),
+        ["abbot", "about", "abouts", "above"]
+    );
+}
+
+/// Also when the typed text is the start of a word.
+#[test]
+fn a_correction_of_a_valid_prefix_is_not_repeated() {
+    let words_ = [("ba", 10), ("bad", 900), ("baby", 900), ("bat", 900)];
+    let rest = [("bag", 900), ("bay", 900), ("bar", 900), ("bank", 900)];
+    let rows = words_.iter().chain(&rest).enumerate();
+    let rows: Vec<_> = rows.map(|(i, (w, p))| (*w, *p, i as u32 + 1)).collect();
+    let found = all_words(&super::tree_of(&rows), "ba");
+    let mut unique = sorted(found.clone());
+    unique.dedup();
+    // and no place is lost to a duplicate
+    assert_eq!((found.len(), unique.len()), (6, 6), "{found:?}");
+}
+
+/// The number of corrections is limited for a short text, but not if there are free places.
+#[test]
+fn corrections_fill_the_free_places() {
+    let words = ["axx", "bxx", "cxx", "dxx", "exx", "fxx", "gxx"];
+    let rows = words.iter().zip(1..);
+    let rows: Vec<_> = rows.map(|(word, i)| (*word, i as u16 * 100, i)).collect();
+    let expected = ["gxx", "fxx", "exx", "dxx", "cxx", "bxx"];
+    assert_eq!(all_words(&super::tree_of(&rows), "xxx"), expected);
+}
+
+/// More corrections than `Caps` allows don't replace completions.
+#[test]
+fn corrections_leave_room_for_completions() {
+    let words = [
+        "qalx", "walx", "zalx", "palx", "nalx", "kalxande", "kalxades", "kalxor", "kalx",
+    ];
+    let rows = words.iter().zip(1..);
+    let rows: Vec<_> = rows
+        .map(|(word, i)| (*word, if i < 6 { 900 } else { 950 - i as u16 * 10 }, i))
+        .collect();
+    let caps = Caps {
+        not_found: 3,
+        found: 2,
+    };
+    let found = super::tree_of(&rows).suggestions_with("jalx", |_| true, caps);
+    let completions = found.iter().filter(|s| (6..9).contains(&s.expr_index));
+    assert_eq!((found.len(), completions.count()), (6, 3));
+}
+
+fn all_words(tree: &crate::Tree, q: &str) -> Vec<String> {
+    let found = super::suggestions_of(tree, q).into_iter();
+    found.map(|(_, word, _)| word).collect()
+}
+
+fn sorted(mut words: Vec<String>) -> Vec<String> {
+    words.sort();
+    words
 }

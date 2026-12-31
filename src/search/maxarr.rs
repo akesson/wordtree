@@ -53,6 +53,12 @@ where
         true
     }
 
+    /// If an item with this value would be kept
+    #[inline]
+    pub fn accepts(&self, value: V) -> bool {
+        self.capacity > 0 && Some(value) > self.min_value
+    }
+
     pub fn min_value(&self) -> Option<V> {
         self.min_value
     }
@@ -93,7 +99,7 @@ where
     }
 
     pub fn capacity(&self) -> usize {
-        self.vec.capacity()
+        self.capacity
     }
 }
 

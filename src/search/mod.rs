@@ -2,15 +2,19 @@ mod distsearch;
 mod freqsearch;
 pub mod ledger;
 mod maxarr;
+mod similar;
 mod suggestion;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::ops::Deref;
 
 use super::NodeRef;
 use ledger::{KeepDecision, SearchDecision};
 use maxarr::{MaxArr, MaxVal};
+pub use similar::plain_text;
+use similar::{Compare, SimilarNode};
 pub use suggestion::Suggestion;
 
 pub type LedgerLine = ledger::LedgerLine;
@@ -94,23 +98,8 @@ impl Ledger for StateLedger {
     }
 }
 
-enum Found {
-    None,
-    Node,
-    Expr,
-}
-
-impl Found {
-    fn from<V: Deref<Target = [u8]>>(found: &Option<NodeRef<'_, V>>) -> Self {
-        match found {
-            Some(node) => match node.is_word() {
-                true => Found::Expr,
-                false => Found::Node,
-            },
-            None => Found::None,
-        }
-    }
-}
+/// The corrections can be more, see [`Caps`]
+const MAX_SUGGESTIONS: usize = 6;
 
 /// Per-query bounds on how many spelling corrections the fuzzy search keeps,
 /// split by whether the query is itself a known word/prefix. Both apply only to
@@ -154,103 +143,189 @@ impl Caps {
     }
 }
 
+/// How `suggestions_with` searches. [`Caps`] can be passed instead of it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SuggestionOptions {
+    pub caps: Caps,
+    /// Also finds words that differ in upper case, accents or the kind of apostrophe. For
+    /// example, `Hou` is completed to `house`, `eleve` finds `élève`, and `don't` finds
+    /// `don’t`. If the typed text isn't a word, then one that only differs in
+    /// letters typed in upper case or the apostrophe is the matching one.
+    ///
+    /// A letter in upper case is often automatic, but the others are how it was meant. So `ha`
+    /// is only completed to `Haag` or `här` if there aren't enough words that start with `ha`,
+    /// and they are last.
+    pub similar: bool,
+}
+
+impl From<Caps> for SuggestionOptions {
+    fn from(caps: Caps) -> Self {
+        Self {
+            caps,
+            similar: false,
+        }
+    }
+}
+
 /// The number of spelling corrections [`NodeRef::corrections_with_ledger`] and
 /// [`NodeRef::suggestions_with_ledger`] gather, by query length, whether an
 /// exact prefix/word was found, and the caller's [`Caps`]. Short queries admit
 /// fewer corrections (a 1-char query has too many words within edit distance to
 /// be useful) regardless of `caps`.
-fn spellings_cap(query_len: usize, found: &Found, caps: Caps) -> usize {
-    match (query_len, found) {
+fn spellings_cap(query_len: usize, is_known: bool, caps: Caps) -> usize {
+    match (query_len, is_known) {
         (0 | 1, _) => 0,
         (2, _) => 1,
-        (3, Found::Node | Found::Expr) => 1,
-        (3, Found::None) => 2,
-        (_, Found::None) => caps.not_found,
-        (_, _) => caps.found,
+        (3, true) => 1,
+        (3, false) => 2,
+        (_, false) => caps.not_found,
+        (_, true) => caps.found,
     }
 }
 
-/// Order the collected suggestions (any exact match first, then descending
-/// percentile) and drop duplicate `expr_index`es, keeping the exact match when
-/// one is present.
-fn finish(mut suggestions: Vec<Suggestion>, found_index: Option<u32>) -> Vec<Suggestion> {
+/// Order the collected suggestions: any exact match first, then descending
+/// percentile. Of those with the same `expr_index` only the first is kept.
+fn finish(mut suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
     suggestions.sort();
-    if let Some(found_index) = found_index {
-        suggestions.dedup_by(|a, b| {
-            !a.is_match() && (a.expr_index == found_index || a.expr_index == b.expr_index)
-        });
-    } else {
-        suggestions.dedup_by_key(|v| v.expr_index);
-    }
+    let mut seen = HashSet::new();
+    suggestions.retain(|s| seen.insert(s.expr_index));
     suggestions
 }
 
 impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
-    /// Resolve the exact match for `chars`: the matched node (if any), its
-    /// `expr_index`, the match classification that sizes the spelling cap, and
-    /// the seed suggestion list — a single `Matching` when the query is itself a
+    /// Resolve the exact match for `chars`: the matched node (if any) and the seed
+    /// suggestion list — a single `Matching` when the query is itself a
     /// word, otherwise empty. Shared by all three searchers.
-    fn exact_match(
-        &self,
-        chars: &[char],
-    ) -> (Option<NodeRef<'a, V>>, Option<u32>, Found, Vec<Suggestion>) {
+    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a, V>>, Vec<Suggestion>) {
         let found = self.find(chars);
-        // One rank query resolves both the index and the seed `Matching`.
-        let word_value = found.as_ref().and_then(|f| f.word_value());
-        let found_index = word_value.map(|(_, expr_index)| expr_index);
-        let match_type = Found::from(&found);
-        let suggestions = match word_value {
+        let suggestions = match found.as_ref().and_then(|f| f.word_value()) {
             Some((percentile, expr_index)) => vec![Suggestion::matching(percentile, expr_index)],
             None => vec![],
         };
-        (found, found_index, match_type, suggestions)
+        (found, suggestions)
     }
 
     /// The full as-you-type result: the exact match, fuzzy spelling corrections
     /// ([`Self::dist_search`]) and frequency-ranked completions
     /// ([`Self::freq_search`]) merged into one ranked, de-duplicated list. When
     /// the query is not an exact prefix, completions are seeded from the distance
-    /// walk's `altpaths` so a typo like `blla` still completes to `alltid`. For
+    /// walk's `altpaths` so a typo like `blla` still completes to `allas`. For
     /// one job at a time use [`Self::completions_with_ledger`] (completion-only)
     /// or [`Self::corrections_with_ledger`] (fuzzy-only).
     pub fn suggestions_with_ledger<F, L: Ledger>(
         &self,
         search: &str,
         is_candidate: F,
-        caps: Caps,
+        options: impl Into<SuggestionOptions>,
         ledger: &mut L,
     ) -> Vec<Suggestion>
     where
         F: Fn(u32) -> bool,
     {
-        let chars: Vec<char> = search.chars().collect();
-        let (found, found_index, match_type, mut suggestions) = self.exact_match(&chars);
+        let SuggestionOptions { caps, similar } = options.into();
+        let mut chars: Vec<char> = search.chars().collect();
+        let (found, mut suggestions) = self.exact_match(&chars);
 
-        let mut spellings = MaxArr::with_capacity(spellings_cap(chars.len(), &match_type, caps));
-        let mut altpaths = MaxArr::with_capacity(3);
+        let (starts, compare) = if similar {
+            (self.find_similar(&chars), Compare::similar(&chars))
+        } else {
+            let as_typed = true;
+            let exact = found.map(|node| SimilarNode { node, as_typed });
+            (exact.into_iter().collect(), Compare::Exact)
+        };
+        let is_known = starts.iter().any(|start| start.as_typed);
+        if suggestions.is_empty() {
+            suggestions.extend(SimilarNode::typed_word(&starts, &is_candidate));
+        }
+        let start_words: Vec<(u16, u32)> = starts
+            .iter()
+            .filter_map(|start| start.node.word_value())
+            .collect();
+        chars.iter_mut().for_each(|c| *c = compare.apply(*c));
+
+        let cap = spellings_cap(chars.len(), is_known, caps);
+        // if nothing starts with the text, then more corrections can fill the free places
+        let mut spellings = MaxArr::with_capacity(match cap {
+            1.. if !is_known => cap.max(MAX_SUGGESTIONS),
+            _ => cap,
+        });
+        // the starts can be among them, and are searched anyway
+        let mut altpaths = MaxArr::with_capacity(3 + starts.len());
         self.dist_search::<{ crate::editdist::BAND }, _, _>(
             &chars,
-            &is_candidate,
+            &|i| start_words.iter().all(|word| word.1 != i) && is_candidate(i),
             &mut spellings,
             &mut altpaths,
+            compare,
             ledger,
         );
-        suggestions.extend(spellings.into_iter());
+        let is_new = |suggestions: &[Suggestion], expr_index| {
+            suggestions.iter().all(|s| s.expr_index != expr_index) && is_candidate(expr_index)
+        };
+        for (percentile, expr_index) in &start_words {
+            if spellings.accepts(*percentile) && is_new(&suggestions, *expr_index) {
+                spellings.add(Suggestion::spelling(*percentile, *expr_index));
+            }
+        }
+        let mut spellings: Vec<Suggestion> = spellings.into_iter().collect();
+        spellings.sort();
+        let more_spellings = spellings.split_off(cap.min(spellings.len()));
+        suggestions.extend(spellings);
+        // `to` for `To` at the start of a sentence, also if others are more common. It's
+        // among the completions, so that a rare one isn't before those.
+        for start in starts.iter().filter(|start| start.as_typed) {
+            if let Some((percentile, expr_index)) = start.node.word_value()
+                && is_new(&suggestions, expr_index)
+            {
+                suggestions.push(Suggestion::extension(percentile, expr_index));
+            }
+        }
 
-        if let Some(start) = found.as_ref().and_then(|n| n.children()) {
-            let mut extensions = MaxArr::with_capacity(6usize.saturating_sub(suggestions.len()));
-            start.freq_search(&is_candidate, &mut extensions, search, ledger);
-            suggestions.extend(extensions.into_iter());
+        let mut extensions =
+            MaxArr::with_capacity(MAX_SUGGESTIONS.saturating_sub(suggestions.len()));
+        // a correction can also be a completion, and would take the place of another word
+        let is_new = |expr_index| is_new(&suggestions, expr_index);
+        for (percentile, expr_index) in start_words {
+            if extensions.accepts(percentile) && is_new(expr_index) {
+                extensions.add(Suggestion::spelling(percentile, expr_index));
+            }
+        }
+        let below = |as_typed| {
+            let starts = starts.iter().filter(move |s| s.as_typed == as_typed);
+            starts
+                .map(|start| &start.node)
+                .filter(|node| node.has_children())
+        };
+        let mut less_similar = MaxArr::with_capacity(0);
+        if below(true).next().is_some() {
+            for node in below(true) {
+                node.search_below(&is_new, &mut extensions, search, ledger);
+            }
+            less_similar = MaxArr::with_capacity(extensions.capacity() - extensions.len());
+            for node in below(false) {
+                node.search_below(&is_new, &mut less_similar, search, ledger);
+            }
         } else {
-            let mut extensions = MaxArr::with_capacity(6usize.saturating_sub(suggestions.len()));
+            for node in below(false) {
+                node.search_below(&is_new, &mut extensions, search, ledger);
+            }
             for altpath in altpaths.into_iter() {
+                let path = &altpath.path;
                 altpath
                     .node
-                    .freq_search(&is_candidate, &mut extensions, &altpath.path, ledger);
+                    .search_below(&is_new, &mut extensions, path, ledger);
             }
-            suggestions.extend(extensions.into_iter());
+            for word in more_spellings {
+                let is_new = extensions.iter().all(|s| s.expr_index != word.expr_index);
+                if is_new && extensions.len() < extensions.capacity() {
+                    extensions.add(Suggestion::extension(word.percentile, word.expr_index));
+                }
+            }
         }
-        finish(suggestions, found_index)
+        suggestions.extend(extensions.into_iter());
+        let mut suggestions = finish(suggestions);
+        suggestions.extend(finish(less_similar.into_iter().collect()));
+        suggestions
     }
 
     /// Fuzzy spelling corrections only: the exact match (when the query is a
@@ -269,9 +344,10 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         F: Fn(u32) -> bool,
     {
         let chars: Vec<char> = search.chars().collect();
-        let (_found, found_index, match_type, mut suggestions) = self.exact_match(&chars);
+        let (found, mut suggestions) = self.exact_match(&chars);
 
-        let mut spellings = MaxArr::with_capacity(spellings_cap(chars.len(), &match_type, caps));
+        let mut spellings =
+            MaxArr::with_capacity(spellings_cap(chars.len(), found.is_some(), caps));
         // Corrections never seed completions, so the altpath collector is a
         // no-op sink: capacity 0 makes `dist_search` skip altpath bookkeeping.
         let mut altpaths = MaxArr::with_capacity(0);
@@ -280,11 +356,12 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             &is_candidate,
             &mut spellings,
             &mut altpaths,
+            Compare::Exact,
             ledger,
         );
         suggestions.extend(spellings.into_iter());
 
-        finish(suggestions, found_index)
+        finish(suggestions)
     }
 
     /// Prefix completions only: the highest-frequency words extending `prefix`,
@@ -304,19 +381,19 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         F: Fn(u32) -> bool,
     {
         let chars: Vec<char> = prefix.chars().collect();
-        let (found, _found_index, _match_type, seed) = self.exact_match(&chars);
+        let (found, seed) = self.exact_match(&chars);
 
         // The exact word (when `prefix` is itself a word) competes for a slot by
         // its own frequency — exactly like the rival pruning-radix-trie and the
         // frequency oracle — rather than being pinned above higher-frequency
         // continuations. A low-frequency stub (e.g. "co") is evicted from the
         // top-k; a high-frequency word (e.g. "the") survives.
-        let mut extensions = MaxArr::with_capacity(6);
+        let mut extensions = MaxArr::with_capacity(MAX_SUGGESTIONS);
         for suggestion in seed {
             extensions.add(suggestion);
         }
-        if let Some(start) = found.and_then(|n| n.children()) {
-            start.freq_search(&is_candidate, &mut extensions, prefix, ledger);
+        if let Some(node) = found {
+            node.search_below(&is_candidate, &mut extensions, prefix, ledger);
         }
 
         // Rank purely by percentile (no `Matching`-first pin) — this is the

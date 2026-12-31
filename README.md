@@ -40,7 +40,7 @@ wordtree on its own axis; wordtree's case is all three jobs from one file.
 ## Usage
 
 ```rust
-use wordtree::{Builder, Caps, TreeFn};
+use wordtree::{Builder, Caps, SuggestionOptions, TreeFn};
 
 // Build a tree from (word, percentile, expr_index) entries.
 let mut builder = Builder::new();
@@ -73,6 +73,12 @@ let _corrections = tree.corrections("aple", |_| true); // spelling corrections o
 // including when the query is itself a valid word — widen the per-query budget
 // with `Caps`. `Caps::uniform(64)` recalls 100% of the brute-force DL≤1 set.
 let _all = tree.corrections_with("aple", |_| true, Caps::uniform(64));
+
+// Phones start sentences in upper case, and accents are often left out. `similar`
+// also finds the words that differ in that, or in the kind of apostrophe.
+let options = SuggestionOptions { similar: true, ..Default::default() };
+let similar = tree.suggestions_with("Áppl", |_| true, options);
+assert!(similar.iter().any(|s| s.expr_index == 1));
 ```
 
 `to_tree()` returns a `Tree` that implements `TreeFn`. After `rkyv`-serialising it, the

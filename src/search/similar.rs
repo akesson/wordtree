@@ -1,0 +1,161 @@
+use super::{NodeRef, Suggestion};
+use std::ops::Deref;
+use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
+
+/// The letter that has to be typed for `c`: `É` can be typed as `e`, and the curly
+/// apostrophe as the straight one.
+fn base_letter(c: char) -> char {
+    let c = plain(c);
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let c = match lower(c) {
+        // Unicode doesn't have these as a letter with an accent
+        'ł' => return 'l',
+        'ø' => return 'o',
+        'đ' => return 'd',
+        'ı' => return 'i',
+        c => c,
+    };
+    let mut base = c;
+    let mut only_accents = true;
+    let mut is_first = true;
+    decompose_canonical(c, |part| {
+        if is_first {
+            base = part;
+        } else {
+            // Not the letters of a Korean syllable, the vowels of the scripts of India (0) or the
+            // marks that make another Japanese letter (8). Accents are from 200.
+            only_accents &= canonical_combining_class(part) >= 200;
+        }
+        is_first = false;
+    });
+    if only_accents { base } else { c }
+}
+
+/// `İ` is two characters in lower case
+fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// The characters that look the same, and that keyboards replace by each other
+fn plain(c: char) -> char {
+    match c {
+        '’' | '‘' | 'ʼ' | '´' | '`' => '\'',
+        '\u{2010}' | '\u{2011}' => '-',
+        // at the end of a word
+        'ς' => 'σ',
+        _ => c,
+    }
+}
+
+/// The text with one kind of apostrophe and hyphen, to compare texts that look the same:
+/// `didn’t` and `didn't`.
+pub fn plain_text(text: &str) -> String {
+    text.chars().map(plain).collect()
+}
+
+/// A typed text in upper case can be for a word in lower case, as keyboards start sentences with
+/// it. Not the opposite: `polish` isn't about Poland.
+fn is_typed(typed: char, c: char) -> bool {
+    let (typed, c) = (plain(typed), plain(c));
+    // in Turkish `I` is the upper case of `ı`
+    c == typed || c == lower(typed) || (typed, c) == ('I', 'ı')
+}
+
+/// Makes the characters of the typed text and the tree comparable for finding typos
+#[derive(Clone, Copy)]
+pub enum Compare {
+    Exact,
+    Similar { ignore_case: bool },
+}
+
+impl Compare {
+    pub fn similar(query: &[char]) -> Self {
+        let ignore_case = query.iter().any(|c| *c != lower(*c));
+        Self::Similar { ignore_case }
+    }
+
+    #[inline]
+    pub fn apply(self, c: char) -> char {
+        match self {
+            Self::Exact => c,
+            Self::Similar { ignore_case: true } => lower(plain(c)),
+            Self::Similar { ignore_case: false } => plain(c),
+        }
+    }
+}
+
+/// A node that is spelled as the typed text, except for upper case, accents and apostrophes
+pub(super) struct SimilarNode<'a, V: Deref<Target = [u8]>> {
+    pub node: NodeRef<'a, V>,
+    /// If it could be exactly what was typed, see [`is_typed`]
+    pub as_typed: bool,
+}
+
+impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
+    /// The word that was typed, if there is no exact one. Like that one, it doesn't have to be a
+    /// candidate.
+    pub fn typed_word(nodes: &[Self], is_candidate: &impl Fn(u32) -> bool) -> Option<Suggestion> {
+        let nodes = nodes.iter().filter(|node| node.as_typed);
+        let words = nodes.filter_map(|node| node.node.word_value());
+        let (percentile, expr_index) =
+            words.max_by_key(|(percentile, i)| (is_candidate(*i), *percentile))?;
+        Some(Suggestion::matching(percentile, expr_index))
+    }
+}
+
+impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+    pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a, V>> {
+        let mut found = Vec::new();
+        self.add_similar(query, true, &mut found);
+        found
+    }
+
+    /// The word that looks the same, see [`plain_text`]. The most common one if there are several.
+    pub(crate) fn index_of_plain(&self, text: &str) -> Option<u32> {
+        let chars: Vec<char> = text.chars().map(plain).collect();
+        self.plain_word(&chars).map(|(_, expr_index)| expr_index)
+    }
+
+    fn plain_word(&self, chars: &[char]) -> Option<(u16, u32)> {
+        let (first, rest) = chars.split_first()?;
+        let mut node = self.clone();
+        let mut best = None;
+        loop {
+            if plain(node.char()) == *first {
+                best = best.max(if rest.is_empty() {
+                    node.word_value()
+                } else {
+                    node.children().and_then(|below| below.plain_word(rest))
+                });
+            }
+            if !node.move_to_next_sibling() {
+                return best;
+            }
+        }
+    }
+
+    fn add_similar(&self, query: &[char], as_typed: bool, found: &mut Vec<SimilarNode<'a, V>>) {
+        let Some((typed, rest)) = query.split_first() else {
+            return;
+        };
+        let base = base_letter(*typed);
+        let mut node = self.clone();
+        loop {
+            let c = node.char();
+            if base_letter(c) == base {
+                let as_typed = as_typed && is_typed(*typed, c);
+                if rest.is_empty() {
+                    let node = node.clone();
+                    found.push(SimilarNode { node, as_typed });
+                } else if let Some(children) = node.children() {
+                    children.add_similar(rest, as_typed, found);
+                }
+            }
+            if !node.move_to_next_sibling() {
+                return;
+            }
+        }
+    }
+}

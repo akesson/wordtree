@@ -1,6 +1,5 @@
 ---
 source: src/search/tests/mod.rs
-assertion_line: 158
 expression: "format!(\"{}\\n---\\n{}\", out, trace)"
 ---
 Extension 3 40.6%    plate
@@ -24,11 +23,11 @@ pluc <-> pla, dist(2), min(2), keep: dist too big, search: min dist too big
 plai <-> i 0.0% (max 10.7%), keep: not a word, search: do search
 plan <-> n 15.2% (max 0.0%), keep: word kept, search: no children
 plas <-> s 0.0% (max 20.9%), keep: not a word, search: do search
-plat <-> t 32.4% (max 40.6%), keep: word kept, search: do search
+plat <-> t 32.4% (max 40.6%), keep: candidate discarded, search: do search
 plain <-> n 10.7% (max 0.0%), keep: word kept, search: no children
 plast <-> t 0.0% (max 20.9%), keep: not a word, search: do search
 plate <-> e 40.6% (max 0.0%), keep: word kept, search: no children
 plaste <-> e 0.0% (max 20.9%), keep: not a word, search: do search
 plaster <-> r 0.0% (max 20.9%), keep: not a word, search: do search
 plastere <-> e 0.0% (max 20.9%), keep: not a word, search: do search
-plastered <-> d 20.9% (max 0.0%), keep: word kept, search: max child percentile too small
+plastered <-> d 20.9% (max 0.0%), keep: word kept, search: no children
