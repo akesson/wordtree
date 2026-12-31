@@ -33,8 +33,13 @@ impl TreeExt for Tree<NodeData> {
                 .append(NodeData::new(node_char, percentile, expr_index))
                 .id(),
             Match(child_id) => {
-                if expr_index.is_some() {
-                    self.val_mut(child_id).expr_index = expr_index;
+                // `the` when `they` was added before. Of two that are the same word, for example
+                // composed and decomposed, the better one is kept.
+                let node = self.val_mut(child_id);
+                let is_better = node.expr_index.is_none() || percentile > node.percentile;
+                if expr_index.is_some() && is_better {
+                    node.expr_index = expr_index;
+                    node.percentile = percentile;
                 }
                 child_id
             }

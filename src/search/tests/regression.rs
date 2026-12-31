@@ -192,3 +192,30 @@ fn sorted(mut words: Vec<String>) -> Vec<String> {
     words.sort();
     words
 }
+
+/// The node of `the` already exists if `they` is added first, which lost the percentile of `the`.
+#[test]
+fn a_word_keeps_its_percentile_in_any_order() {
+    let words = [("the", 999, 0), ("they", 900, 1), ("then", 800, 2)];
+    for order in [[0, 1, 2], [1, 0, 2], [1, 2, 0], [2, 1, 0]] {
+        let tree = super::tree_of(&order.map(|i: usize| words[i]));
+        for (word, percentile, index) in words {
+            let found = &tree.suggestions(word, |_| true)[0];
+            assert_eq!((found.percentile, found.expr_index), (percentile, index));
+        }
+        let found = tree.suggestions("th", |_| true);
+        let found: Vec<u32> = found.iter().map(|s| s.expr_index).collect();
+        assert_eq!(found, [0, 1, 2], "{order:?}");
+    }
+}
+
+/// The second one is decomposed
+#[test]
+fn the_better_of_two_that_are_the_same_word() {
+    let words = [("\u{e9}t\u{e9}", 900, 0), ("e\u{301}te\u{301}", 100, 1)];
+    for words in [[words[0], words[1]], [words[1], words[0]]] {
+        let tree = super::tree_of(&words);
+        assert_eq!(tree.index_of("\u{e9}t\u{e9}"), Some(0));
+        assert_eq!(tree.suggestions("\u{e9}t", |_| true)[0].percentile, 900);
+    }
+}
