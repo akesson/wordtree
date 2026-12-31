@@ -68,6 +68,14 @@ pub trait TreeFn {
         self.root().index_of_plain(word)
     }
 
+    /// All words that only differ in upper case, apostrophes or hyphens. First the word itself, then
+    /// those that keyboards write like this (`House` can be `house`), then the others. The most common
+    /// ones are first in each group. If there are none, then those with other accents: `eleve` gives
+    /// `élève`, but only as it isn't a word itself.
+    fn similar_words(&self, word: &str) -> Vec<u32> {
+        self.root().similar_words(word)
+    }
+
     /// Exact match, fuzzy corrections and completions merged into one ranked
     /// list — the combined as-you-type call. Use [`Self::completions`] or
     /// [`Self::corrections`] to pay for only one job.

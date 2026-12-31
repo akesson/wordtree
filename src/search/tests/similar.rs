@@ -260,3 +260,75 @@ fn looks_up_words_with_any_apostrophe() {
     }
     assert_eq!(crate::plain_text("rock‘n’roll"), "rock'n'roll");
 }
+
+#[test]
+fn similar_words() {
+    let tree = tree_of(&[
+        ("tack", 900, 1),
+        ("Tack", 300, 2),
+        ("täck", 950, 3),
+        ("élève", 500, 4),
+        ("élevé", 600, 5),
+        ("don’t", 700, 6),
+        ("don't", 600, 7),
+        ("tacka", 990, 8),
+        ("Polish", 800, 9),
+    ]);
+    for (text, expected) in [
+        ("tack", vec![1, 2]),
+        ("Tack", vec![2, 1]),
+        ("TACK", vec![1, 2]),
+        ("täck", vec![3]),
+        ("tàck", vec![3, 1, 2]),
+        ("eleve", vec![5, 4]),
+        ("ÉLÈVE", vec![4]),
+        ("don't", vec![7, 6]),
+        ("don`t", vec![6, 7]),
+        // not a name, but it's the only one
+        ("polish", vec![9]),
+        ("tac", vec![]),
+        ("tacks", vec![]),
+        ("", vec![]),
+    ] {
+        assert_eq!(tree.similar_words(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn nothing_is_similar_to_an_empty_text() {
+    let tree = tree_of(&[("!", 900, 1), ("a", 800, 2)]);
+    assert_eq!(words(&tree, ""), [""; 0]);
+}
+
+#[test]
+fn is_start_of() {
+    for (typed, word) in [
+        ("", "a"),
+        ("eleve", "élève"),
+        ("élè", "élève"),
+        ("ELE", "élève"),
+        ("ÉL", "élève"),
+        ("sie", "Sie"),
+        ("d'e", "d’eau"),
+        ("Σας", "σασ"),
+        ("lodz", "Łódź"),
+        // the accent of the first letter is a character of its own
+        ("ọna", "ọ\u{300}nà"),
+        ("ona", "ọ\u{300}nà"),
+        ("ọ\u{300}n", "ọ\u{300}nà"),
+        ("한", "한국"),
+    ] {
+        assert!(crate::is_start_of(typed, word), "{typed} {word}");
+    }
+    for (typed, word) in [
+        ("é", "ensemble"),
+        ("å", "att"),
+        ("élé", "élève"),
+        ("eleves", "élève"),
+        ("o\u{300}", "ona"),
+        ("a", ""),
+        ("हि", "हा"),
+    ] {
+        assert!(!crate::is_start_of(typed, word), "{typed} {word}");
+    }
+}

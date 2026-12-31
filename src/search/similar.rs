@@ -1,5 +1,5 @@
 use super::{NodeRef, Suggestion};
-use std::ops::Deref;
+use std::{cmp::Reverse, ops::Deref};
 use unicode_normalization::char::{canonical_combining_class, decompose_canonical};
 
 /// The letter that has to be typed for `c`: `É` can be typed as `e`, and the curly
@@ -55,6 +55,25 @@ pub fn plain_text(text: &str) -> String {
     text.chars().map(plain).collect()
 }
 
+/// If the text could be the start of the word. Upper case doesn't matter and accents can be left out:
+/// `eleve` and `élè` are the start of `élève`, but `é` isn't the start of `ensemble`.
+pub fn is_start_of(typed: &str, word: &str) -> bool {
+    let is_accent = |c: char| canonical_combining_class(c) >= 200;
+    let mut word = word.chars().peekable();
+    typed.chars().all(|typed| {
+        // not all letters with accents are a single character, for example in `ọ̀nà`
+        while !is_accent(typed) && word.next_if(|c| is_accent(*c)).is_some() {}
+        word.next().is_some_and(|c| {
+            let base = base_letter(typed);
+            base_letter(c) == base && (lower(plain(typed)) == base || is_same_letter(typed, c))
+        })
+    })
+}
+
+fn is_same_letter(a: char, b: char) -> bool {
+    lower(plain(a)) == lower(plain(b)) || is_typed(a, b)
+}
+
 /// A typed text in upper case can be for a word in lower case, as keyboards start sentences with
 /// it. Not the opposite: `polish` isn't about Poland.
 fn is_typed(typed: char, c: char) -> bool {
@@ -91,6 +110,8 @@ pub(super) struct SimilarNode<'a, V: Deref<Target = [u8]>> {
     pub node: NodeRef<'a, V>,
     /// If it could be exactly what was typed, see [`is_typed`]
     pub as_typed: bool,
+    /// If it has the same accents
+    pub same_letters: bool,
 }
 
 impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
@@ -108,8 +129,28 @@ impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
 impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a, V>> {
         let mut found = Vec::new();
-        self.add_similar(query, true, &mut found);
+        self.add_similar(query, (true, true), &mut found);
         found
+    }
+
+    /// See [`crate::TreeFn::similar_words`]
+    pub(crate) fn similar_words(&self, text: &str) -> Vec<u32> {
+        let query: Vec<char> = text.chars().collect();
+        let exact = self.clone().index_of(text);
+        let similar = self.find_similar(&query).into_iter();
+        let mut words: Vec<_> = similar
+            .filter_map(|similar| {
+                let (percentile, expr_index) = similar.node.word_value()?;
+                let is_exact = exact == Some(expr_index);
+                let order = (is_exact, similar.as_typed, percentile);
+                Some((similar.same_letters, order, expr_index))
+            })
+            .collect();
+        if words.iter().any(|(same_letters, ..)| *same_letters) {
+            words.retain(|(same_letters, ..)| *same_letters);
+        }
+        words.sort_by_key(|(_, order, _)| Reverse(*order));
+        words.into_iter().map(|word| word.2).collect()
     }
 
     /// The word that looks the same, see [`plain_text`]. The most common one if there are several.
@@ -136,7 +177,12 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         }
     }
 
-    fn add_similar(&self, query: &[char], as_typed: bool, found: &mut Vec<SimilarNode<'a, V>>) {
+    fn add_similar(
+        &self,
+        query: &[char],
+        (as_typed, same_letters): (bool, bool),
+        found: &mut Vec<SimilarNode<'a, V>>,
+    ) {
         let Some((typed, rest)) = query.split_first() else {
             return;
         };
@@ -146,11 +192,16 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             let c = node.char();
             if base_letter(c) == base {
                 let as_typed = as_typed && is_typed(*typed, c);
+                let same_letters = same_letters && is_same_letter(*typed, c);
                 if rest.is_empty() {
                     let node = node.clone();
-                    found.push(SimilarNode { node, as_typed });
+                    found.push(SimilarNode {
+                        node,
+                        as_typed,
+                        same_letters,
+                    });
                 } else if let Some(children) = node.children() {
-                    children.add_similar(rest, as_typed, found);
+                    children.add_similar(rest, (as_typed, same_letters), found);
                 }
             }
             if !node.move_to_next_sibling() {
