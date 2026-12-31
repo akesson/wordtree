@@ -9,11 +9,27 @@ use std::ops::Deref;
 pub type TracePath = String;
 
 impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+    /// Selects the words with the highest percentile that start with the text of this node, without
+    /// that text itself.
+    pub fn search_below<F, L: Ledger>(
+        &self,
+        is_candidate: &F,
+        selector: &mut MaxArr<u16, Suggestion>,
+        path: &str,
+        ledger: &mut L,
+    ) where
+        F: Fn(u32) -> bool,
+    {
+        if let Some(children) = self.children() {
+            children.freq_search(is_candidate, selector, path, ledger);
+        }
+    }
+
     /// Selects the words with the highest percentile, among this node, its next siblings and
     /// everything below them.
     ///
     /// searches so that the node arr is read sequentially (though with jumps)
-    pub fn freq_search<F, L: Ledger>(
+    fn freq_search<F, L: Ledger>(
         &self,
         is_candidate: &F,
         selector: &mut MaxArr<u16, Suggestion>,
@@ -40,7 +56,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                 };
 
                 let keep = if let Some((percentile, expr_index)) = childcursor.word_value() {
-                    if Some(percentile) > selector.min_value() {
+                    if selector.accepts(percentile) {
                         // it can be found from two corrections, `about` from both `abou` and `about`
                         let is_new = selector.iter().all(|s| s.expr_index != expr_index);
                         if is_new && is_candidate(expr_index) {
@@ -59,7 +75,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                 // The queue receives a fresh child node (not the borrowed
                 // `childcursor`), so the push can happen in-branch and
                 // `record_freq` records once afterwards.
-                let search = if Some(childcursor.max_child_percentile()) < selector.min_value() {
+                let search = if !selector.accepts(childcursor.max_child_percentile()) {
                     MaxChildPercentileTooSmall
                 } else if let Some(child) = childcursor.children() {
                     to_search.push_back((child, path.clone()));

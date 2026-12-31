@@ -19,6 +19,7 @@ mod corrections;
 mod invariants;
 mod oracle;
 mod regression;
+mod similar;
 mod walk;
 
 use super::suggestion::SuggestionType;
@@ -45,19 +46,19 @@ fn first_char_neighbours(word: &str) -> Vec<(String, u16, u32)> {
         .collect()
 }
 
+/// The suggestions as `(kind, word, percentile)`.
+fn decode(tree: &Tree, found: Vec<crate::Suggestion>) -> Vec<(SuggestionType, String, u16)> {
+    let lookup = tree.as_lookup();
+    let word = |s: &crate::Suggestion| lookup[&s.expr_index].path.clone();
+    found
+        .iter()
+        .map(|s| (s.kind, word(s), s.percentile))
+        .collect()
+}
+
 /// Every suggestion for `q` as `(kind, word, percentile)`.
 fn suggestions_of(tree: &Tree, q: &str) -> Vec<(SuggestionType, String, u16)> {
-    let lookup = tree.as_lookup();
-    tree.suggestions(q, |_| true)
-        .into_iter()
-        .map(|s| {
-            let word = lookup
-                .get(&s.expr_index)
-                .map(|e| e.path.clone())
-                .unwrap_or_default();
-            (s.kind, word, s.percentile)
-        })
-        .collect()
+    decode(tree, tree.suggestions(q, |_| true))
 }
 
 /// Words returned as a correction — `Matching` (exact) or `Spelling` (within

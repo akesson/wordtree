@@ -4,23 +4,13 @@
 //! key contrast with the combined `suggestions()`, which falls back to
 //! typo-tolerant completion via the distance walk's altpaths.
 
-use super::{SV_TREE, SuggestionType, tree_of};
+use super::{SV_TREE, SuggestionType, decode, tree_of};
 use crate::Tree;
 use crate::trie::TreeFn;
 
 /// Every completion for `q` as `(kind, word, percentile)`.
 fn completions_of(tree: &Tree, q: &str) -> Vec<(SuggestionType, String, u16)> {
-    let lookup = tree.as_lookup();
-    tree.completions(q, |_| true)
-        .into_iter()
-        .map(|s| {
-            let word = lookup
-                .get(&s.expr_index)
-                .map(|e| e.path.clone())
-                .unwrap_or_default();
-            (s.kind, word, s.percentile)
-        })
-        .collect()
+    decode(tree, tree.completions(q, |_| true))
 }
 
 #[test]

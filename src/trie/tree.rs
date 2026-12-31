@@ -1,6 +1,6 @@
 use rkyv::{Archive, Deserialize, Serialize, vec::ArchivedVec};
 
-use crate::{Caps, Suggestion, search::NoLedger};
+use crate::{Caps, Suggestion, SuggestionOptions, search::NoLedger};
 
 use super::NodeRef;
 use std::{fmt, ops::Deref};
@@ -62,6 +62,12 @@ pub trait TreeFn {
         self.root().index_of(word)
     }
 
+    /// Like [`Self::index_of`], but with any kind of apostrophe and hyphen: `didn't` finds
+    /// `didn’t`. See [`plain_text`](crate::plain_text).
+    fn index_of_plain(&self, word: &str) -> Option<u32> {
+        self.root().index_of_plain(word)
+    }
+
     /// Exact match, fuzzy corrections and completions merged into one ranked
     /// list — the combined as-you-type call. Use [`Self::completions`] or
     /// [`Self::corrections`] to pay for only one job.
@@ -75,10 +81,10 @@ pub trait TreeFn {
         &self,
         search: &str,
         is_candidate: F,
-        caps: Caps,
+        options: impl Into<SuggestionOptions>,
     ) -> Vec<Suggestion> {
         self.root()
-            .suggestions_with_ledger(search, is_candidate, caps, &mut NoLedger::default())
+            .suggestions_with_ledger(search, is_candidate, options, &mut NoLedger::default())
     }
 
     /// Frequency-ranked completions of `prefix` (plus the exact match when

@@ -4,7 +4,7 @@ use super::ledger::KeepDecision::{
 };
 use super::ledger::SearchDecision::{DoSearch, MinDistTooBig, NoChildren};
 
-use super::{MaxArr, MaxVal, NodeRef, Suggestion};
+use super::{MaxArr, MaxVal, NodeRef, Suggestion, similar::Compare};
 use crate::editdist::{band_dist, base_band, fill_band, row_min};
 use std::ops::Deref;
 
@@ -55,12 +55,14 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     /// The walk is depth-first so the DP bands live in a single per-depth buffer
     /// stack (`rows`) reused across siblings — the whole search allocates
     /// `O(max trie depth)` fixed-width bands, not one per visited node.
+    #[allow(clippy::too_many_arguments)]
     pub fn dist_search<const W: usize, F, L: Ledger>(
         &self,
         query: &[char],
         is_candidate: &F,
         spellings: &mut Spellings,
         altpaths: &mut AltPaths<'a, V>,
+        compare: Compare,
         ledger: &mut L,
     ) where
         F: Fn(u32) -> bool,
@@ -84,6 +86,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             is_candidate,
             spellings,
             altpaths,
+            compare,
             ledger,
         );
     }
@@ -102,6 +105,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         is_candidate: &F,
         spellings: &mut Spellings,
         altpaths: &mut AltPaths<'a, V>,
+        compare: Compare,
         ledger: &mut L,
     ) where
         F: Fn(u32) -> bool,
@@ -112,7 +116,8 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         let mut cursor = self.clone();
         loop {
             let ch = cursor.char();
-            fill_band::<W>(rows, depth, query, prev_char, ch);
+            let compared = compare.apply(ch);
+            fill_band::<W>(rows, depth, query, prev_char, compared);
             let dist = band_dist::<W>(&rows[depth], depth, n);
             let min = row_min(&rows[depth]);
             let path = if L::ACTIVE {
@@ -136,7 +141,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                 // a complete word within edit distance — a spelling correction
                 match cursor.word_value() {
                     Some((percentile, expr_index)) => {
-                        if Some(percentile) > spellings.min_value() {
+                        if spellings.accepts(percentile) {
                             if is_candidate(expr_index) {
                                 spellings.add(Suggestion::spelling(percentile, expr_index));
                                 WordKept
@@ -159,10 +164,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             // the full-word distance (not the prefix distance `min`) avoids seeding
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
-            if altpaths.capacity() > 0
-                && dist <= k
-                && Some(cursor.max_child_percentile()) > altpaths.min_value()
-            {
+            if dist <= k && altpaths.accepts(cursor.max_child_percentile()) {
                 altpaths.add(AltPath::from(&cursor, path.clone()));
             }
 
@@ -192,7 +194,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             {
                 children.dist_walk::<W, F, L>(
                     depth + 1,
-                    Some(ch),
+                    Some(compared),
                     &path,
                     query,
                     query_str,
@@ -200,6 +202,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                     is_candidate,
                     spellings,
                     altpaths,
+                    compare,
                     ledger,
                 );
             }
@@ -235,6 +238,7 @@ fn test_direct() {
         &|_| true,
         &mut spellings,
         &mut altpaths,
+        Compare::Exact,
         &mut ledger,
     );
 
