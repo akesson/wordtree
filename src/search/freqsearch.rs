@@ -19,7 +19,9 @@ impl<'a> NodeRef<'a> {
     ) where
         F: Fn(u32) -> bool,
     {
-        if let Some(children) = self.children() {
+        if selector.capacity() > 0
+            && let Some(children) = self.children()
+        {
             children.freq_search(is_candidate, selector, path, ledger);
         }
     }
@@ -74,15 +76,16 @@ impl<'a> NodeRef<'a> {
                 // The queue receives a fresh child node (not the borrowed
                 // `childcursor`), so the push can happen in-branch and
                 // `record_freq` records once afterwards.
-                let below = childcursor.below();
-                let highest = below.map_or(0, |below| below.max_percentile());
-                let search = if !selector.accepts(highest) {
-                    MaxChildPercentileTooSmall
-                } else if let Some(child) = below.and_then(|below| below.first_child()) {
-                    to_search.push_back((child, path.clone()));
-                    DoSearch
-                } else {
-                    NoChildren
+                let search = match childcursor.below() {
+                    None => NoChildren,
+                    Some(below) if !below.can_have(|max| selector.accepts(max)) => {
+                        MaxChildPercentileTooSmall
+                    }
+                    Some(below) => {
+                        let first = below.first_child();
+                        to_search.extend(first.map(|child| (child, path.clone())));
+                        DoSearch
+                    }
                 };
 
                 ledger.record_freq(&childcursor, &path, keep, search);

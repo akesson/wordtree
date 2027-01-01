@@ -1,4 +1,4 @@
-use super::{ArchivedTree, NodeRef, tree::ROUNDED_TO};
+use super::{ArchivedTree, NodeRef};
 use crate::{Builder, Caps, OwnedTree, SuggestionOptions, Tree};
 use insta::*;
 use rkyv::rancor;
@@ -53,18 +53,18 @@ fn test_serialize() {
 
     let (tree, numbers) = generator.to_owned_tree();
     // (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, number)
-    assert_eq!(read(&tree, 0), (1, 'a', 0, true, 32, true, None)); // a:
+    assert_eq!(read(&tree, 0), (1, 'a', 0, true, 31, true, None)); // a:
     assert_eq!(read(&tree, 1), (0, 'a', 21, false, 0, false, Some(0))); // aa
-    assert_eq!(read(&tree, 2), (7, 'b', 0, true, 24, false, None)); // ab:
+    assert_eq!(read(&tree, 2), (7, 'b', 0, true, 23, false, None)); // ab:
     assert_eq!(read(&tree, 3), (9, 'd', 0, false, 24, false, None)); // ad
-    assert_eq!(read(&tree, 4), (10, 'e', 0, false, 28, false, None)); // ae
-    assert_eq!(read(&tree, 5), (11, 'f', 0, true, 32, false, None)); // af
-    assert_eq!(read(&tree, 6), (13, 'g', 0, false, 32, true, None)); // ag
+    assert_eq!(read(&tree, 4), (10, 'e', 0, false, 25, false, None)); // ae
+    assert_eq!(read(&tree, 5), (11, 'f', 0, true, 30, false, None)); // af
+    assert_eq!(read(&tree, 6), (13, 'g', 0, false, 31, true, None)); // ag
     assert_eq!(read(&tree, 7), (0, '1', 22, false, 0, false, Some(1))); // ab1
     assert_eq!(read(&tree, 8), (0, '2', 23, false, 0, true, Some(2))); // ab2
     assert_eq!(read(&tree, 9), (0, 'd', 24, false, 0, true, Some(3))); // add
     assert_eq!(read(&tree, 10), (0, 'e', 25, false, 0, true, Some(4))); // aee
-    assert_eq!(read(&tree, 11), (14, 'f', 26, true, 32, false, Some(5))); // aff
+    assert_eq!(read(&tree, 11), (14, 'f', 26, true, 29, false, Some(5))); // aff
     assert_eq!(read(&tree, 12), (0, 't', 30, false, 0, true, Some(6))); // aft
     assert_eq!(read(&tree, 13), (0, 'g', 31, false, 0, true, Some(7))); // agg
     assert_eq!(read(&tree, 14), (0, '1', 27, false, 0, false, Some(8))); // aff1
@@ -275,9 +275,7 @@ fn check(words: &[(String, u16)]) {
         assert_eq!(found, next, "{start:?}");
         if !start.is_empty() {
             let node = tree.root().unwrap().find(&start).unwrap();
-            let rounded = highest.div_ceil(ROUNDED_TO) * ROUNDED_TO;
-            assert_eq!(node.max_child_percentile(), rounded, "{start:?}");
-            assert_eq!(node.exact_max_child_percentile(), highest, "{start:?}");
+            assert_eq!(node.max_child_percentile(), highest, "{start:?}");
             let text: String = start.iter().collect();
             let is_word = reference.contains_key(&(start.len(), start));
             assert_eq!(tree.index_of(&text).is_some(), is_word);
@@ -298,6 +296,21 @@ fn random_trees_have_the_same_words_as_a_map() {
             );
         }
     }
+}
+
+#[test]
+fn only_nodes_with_several_words_store_the_highest_percentile() {
+    let words = ["abc", "abcd", "abe", "xy", "xyz", "xyza", "xyzb", "xyzc"];
+    let words = words.into_iter().zip([7, 9, 5, 3, 1, 8, 2, 6]);
+    let words: Vec<_> = words
+        .map(|(word, percentile)| (word.to_string(), percentile))
+        .collect();
+    check(&words);
+    let mut builder = crate::Builder::new();
+    builder.add_words(words.iter().map(|(w, p)| (w.as_str(), *p)).collect());
+    let (tree, _) = builder.to_owned_tree();
+    // below `x` and `xy`, but not below `a`, `ab`, `abc` and `xyz`
+    assert_eq!(tree.has_highest.count(), 2);
 }
 
 #[test]
