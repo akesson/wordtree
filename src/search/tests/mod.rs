@@ -144,9 +144,12 @@ fn sv_afrikan() {
 fn suggestions(lang: &(TestTree, HashMap<u32, TreeEntry>), search: &str) -> String {
     let (arr, lookup) = lang;
     let mut ledger = NoLedger::default();
-    let found =
-        arr.root()
-            .suggestions_with_ledger(search, |_| true, crate::Caps::default(), &mut ledger);
+    let found = arr.root().unwrap().suggestions_with_ledger(
+        search,
+        |_| true,
+        crate::Caps::default(),
+        &mut ledger,
+    );
     arr.with_ids(found)
         .iter()
         .map(|s| format!("{}    {}", s, lookup[&s.number].path,))
@@ -167,9 +170,12 @@ fn test_pla() {
     let lookup = tree.as_lookup();
 
     let mut ledger = StateLedger::default();
-    let _ =
-        tree.root()
-            .suggestions_with_ledger("pla", |_| true, crate::Caps::default(), &mut ledger);
+    let _ = tree.root().unwrap().suggestions_with_ledger(
+        "pla",
+        |_| true,
+        crate::Caps::default(),
+        &mut ledger,
+    );
     let trace = ledger
         .0
         .into_iter()
@@ -365,9 +371,12 @@ fn dl_walk_indel_trace() {
     // engine scored this 2 and pruned it).
     let tree = tree_of(&[("alla", 99, 1), ("alle", 50, 2)]);
     let mut ledger = StateLedger::default();
-    let _ =
-        tree.root()
-            .suggestions_with_ledger("ala", |_| true, crate::Caps::default(), &mut ledger);
+    let _ = tree.root().unwrap().suggestions_with_ledger(
+        "ala",
+        |_| true,
+        crate::Caps::default(),
+        &mut ledger,
+    );
     let trace = ledger
         .0
         .iter()
@@ -385,5 +394,29 @@ fn reads_a_tsv_file() {
     assert_eq!(numbers.len(), text.lines().count());
     for (line, number) in text.lines().zip(numbers) {
         assert_eq!(tree.word(number).as_deref(), line.split('\t').next());
+    }
+}
+
+#[test]
+fn a_damaged_tsv_file_gives_an_error_with_the_line() {
+    let read = |text: &str| {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+        crate::Tree::read_tsv(file.path()).map(|(tree, _)| tree.word_count())
+    };
+    assert_eq!(read("hus\t5\nbil\t1000\n").unwrap(), 2);
+    assert_eq!(read("").unwrap(), 0);
+    assert_eq!(read("\u{FEFF}hus\t5\t17\r\n\r\n\"bil\t3").unwrap(), 2);
+    for (text, line, reason) in [
+        ("hus\t5\n\t4\nbil\t3\n", "line 2", "at least one letter"),
+        ("hus\t5\n\n\n\t4", "line 4", "at least one letter"),
+        ("hus\t5\r\n\t4\r\n", "line 2", "at least one letter"),
+        ("hus\t5\nbil\t3\na\t1001\n", "line 3", "at most 1000"),
+        ("hus\t5\nbil\tthree\n", "line 2", "invalid digit"),
+        ("hus\n", "line 1", "percentile is missing"),
+    ] {
+        let error = read(text).unwrap_err().to_string();
+        assert!(error.contains(line), "{text:?}: {error}");
+        assert!(error.contains(reason), "{text:?}: {error}");
     }
 }

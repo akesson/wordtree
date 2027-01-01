@@ -39,13 +39,10 @@ pub struct NodeList {
 }
 
 impl From<NodeList> for Tree {
-    /// # Panics
-    /// If a percentile is above 1000
     fn from(nodes: NodeList) -> Self {
-        let highest_below = nodes.highest_below.iter().flatten().map(|percentile| {
-            assert!(*percentile <= 1000, "percentiles are at most 1000");
-            percentile.div_ceil(ROUNDED_TO) as u8
-        });
+        // fits, as the builder only accepts percentiles up to 1000
+        let highest_below = nodes.highest_below.iter().flatten();
+        let highest_below = highest_below.map(|highest| highest.div_ceil(ROUNDED_TO) as u8);
         let is_some =
             |percentiles: &[Option<u16>]| percentiles.iter().map(Option::is_some).collect();
         Self {
@@ -128,9 +125,9 @@ impl ArchivedTree {
 }
 
 impl ArchivedTree {
-    /// The first one of the first letters
-    pub fn root(&self) -> NodeRef<'_> {
-        NodeRef::new(self, 0)
+    /// The first one of the first letters, or `None` if there are no words
+    pub fn root(&self) -> Option<NodeRef<'_>> {
+        (self.letters.len() > 0).then(|| NodeRef::new(self, 0))
     }
 
     /// The number of words. Their numbers, the `number`, are less than this.
@@ -159,22 +156,26 @@ impl ArchivedTree {
     /// get the path of a word. Used for finding the filesystem path of a word
     /// (for reading wiktionary file)
     pub fn path_and_content_of(&self, prefix: &str) -> Option<(String, Vec<String>)> {
-        self.root().path_and_content_of(prefix)
+        match self.root() {
+            Some(mut root) => root.path_and_content_of(prefix),
+            // only the top folder exists
+            None => prefix.is_empty().then(|| ("/".to_string(), vec![])),
+        }
     }
 
     /// Find the path of the word. Ex: apple -> /a/p
     pub fn path_of(&self, word: &str) -> Option<String> {
-        self.root().path_of(word)
+        self.root()?.path_of(word)
     }
 
     pub fn index_of(&self, word: &str) -> Option<u32> {
-        self.root().index_of(word)
+        self.root()?.index_of(word)
     }
 
     /// Like [`Self::index_of`], but with any kind of apostrophe and hyphen: `didn't` finds
     /// `didn’t`. See [`plain_text`](crate::plain_text).
     pub fn index_of_plain(&self, word: &str) -> Option<u32> {
-        self.root().index_of_plain(word)
+        self.root()?.index_of_plain(word)
     }
 
     /// All words that only differ in upper case, apostrophes or hyphens. First the word itself, then
@@ -182,7 +183,8 @@ impl ArchivedTree {
     /// ones are first in each group. If there are none, then those with other accents: `eleve` gives
     /// `élève`, but only as it isn't a word itself.
     pub fn similar_words(&self, word: &str) -> Vec<u32> {
-        self.root().similar_words(word)
+        let root = self.root();
+        root.map_or(vec![], |root| root.similar_words(word))
     }
 
     /// Exact match, fuzzy corrections and completions merged into one ranked
@@ -204,8 +206,9 @@ impl ArchivedTree {
         is_candidate: F,
         options: impl Into<SuggestionOptions>,
     ) -> Vec<Suggestion> {
-        self.root()
-            .suggestions_with_ledger(search, is_candidate, options, &mut NoLedger::default())
+        self.root().map_or(vec![], |root| {
+            root.suggestions_with_ledger(search, is_candidate, options, &mut NoLedger::default())
+        })
     }
 
     /// Frequency-ranked completions of `prefix` (plus the exact match when
@@ -217,8 +220,9 @@ impl ArchivedTree {
         prefix: &str,
         is_candidate: F,
     ) -> Vec<Suggestion> {
-        self.root()
-            .completions_with_ledger(prefix, is_candidate, &mut NoLedger::default())
+        self.root().map_or(vec![], |root| {
+            root.completions_with_ledger(prefix, is_candidate, &mut NoLedger::default())
+        })
     }
 
     /// Fuzzy spelling corrections of `search` within the configured edit
@@ -241,15 +245,18 @@ impl ArchivedTree {
         is_candidate: F,
         caps: Caps,
     ) -> Vec<Suggestion> {
-        self.root()
-            .corrections_with_ledger(search, is_candidate, caps, &mut NoLedger::default())
+        self.root().map_or(vec![], |root| {
+            root.corrections_with_ledger(search, is_candidate, caps, &mut NoLedger::default())
+        })
     }
 }
 
 impl fmt::Display for ArchivedTree {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut vec: Vec<String> = Vec::new();
-        tree_dump("", 0, self.root(), &mut vec);
+        if let Some(root) = self.root() {
+            tree_dump("", 0, root, &mut vec);
+        }
         write!(f, "{}", vec.join("\n"))
     }
 }

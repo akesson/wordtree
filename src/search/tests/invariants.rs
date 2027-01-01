@@ -98,9 +98,12 @@ fn walk_prunes_the_vast_majority_of_the_tree() {
     // being flaky.
     for q in ["allmanhet", "alla", "afrikanska"] {
         let mut ledger = crate::StateLedger::default();
-        let _ =
-            SV.0.root()
-                .suggestions_with_ledger(q, |_| true, crate::Caps::default(), &mut ledger);
+        let _ = SV.0.root().unwrap().suggestions_with_ledger(
+            q,
+            |_| true,
+            crate::Caps::default(),
+            &mut ledger,
+        );
         let visited = ledger
             .0
             .iter()

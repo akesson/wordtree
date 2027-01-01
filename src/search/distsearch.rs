@@ -229,14 +229,17 @@ fn test_direct() {
     let mut ledger = StateLedger::default();
     let mut spellings = Spellings::with_capacity(3);
     let mut altpaths = AltPaths::with_capacity(3);
-    nodes.root().dist_search::<{ crate::editdist::BAND }, _, _>(
-        &chars,
-        &|_| true,
-        &mut spellings,
-        &mut altpaths,
-        Compare::Exact,
-        &mut ledger,
-    );
+    nodes
+        .root()
+        .unwrap()
+        .dist_search::<{ crate::editdist::BAND }, _, _>(
+            &chars,
+            &|_| true,
+            &mut spellings,
+            &mut altpaths,
+            Compare::Exact,
+            &mut ledger,
+        );
 
     insta::assert_snapshot!(
         ledger

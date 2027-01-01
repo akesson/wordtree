@@ -24,7 +24,9 @@ impl ArchivedTree {
         F: Fn(&NodeRef, &str) -> bool,
     {
         let mut found = Vec::new();
-        self.root().rec_list("", max, &mut found, &filter);
+        if let Some(root) = self.root() {
+            root.rec_list("", max, &mut found, &filter);
+        }
         found
     }
 }

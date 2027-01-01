@@ -1,5 +1,5 @@
 use super::{ArchivedTree, NodeRef, tree::ROUNDED_TO};
-use crate::{Builder, OwnedTree, Tree};
+use crate::{Builder, Caps, OwnedTree, SuggestionOptions, Tree};
 use insta::*;
 use rkyv::rancor;
 use std::collections::BTreeMap;
@@ -97,7 +97,7 @@ fn test_iter() {
 
     let (nodes, _) = generator.to_owned_tree();
     // see snap for test_serialize
-    let mut cursor = nodes.root();
+    let mut cursor = nodes.root().unwrap();
     assert_eq!(cursor.pos(), 0);
     assert!(!cursor.move_to_next_sibling());
     assert_eq!(cursor.pos(), 0);
@@ -162,7 +162,7 @@ fn test_folders_and_words() {
     // assert_snapshot!(generator.root().borrow());
 
     assert_eq!(
-        ser.root().content_of("a"),
+        ser.root().unwrap().content_of("a"),
         vec![
             "aardvark.".to_string(),
             "ad/".to_string(),
@@ -170,7 +170,7 @@ fn test_folders_and_words() {
         ]
     );
     assert_eq!(
-        ser.root().content_of("ad"),
+        ser.root().unwrap().content_of("ad"),
         vec![
             "add.".to_string(),
             "addition.".to_string(),
@@ -178,10 +178,10 @@ fn test_folders_and_words() {
         ]
     );
     assert_eq!(
-        ser.root().content_of("ap"),
+        ser.root().unwrap().content_of("ap"),
         vec!["ape.".to_string(), "app.".to_string(), "apple.".to_string(),]
     );
-    assert_eq!(ser.root().content_of(""), vec!["a/".to_string(),]);
+    assert_eq!(ser.root().unwrap().content_of(""), vec!["a/".to_string(),]);
 }
 
 /// Words of many scripts, which start with each other more often than random ones would
@@ -254,15 +254,15 @@ fn check(words: &[(String, u16)]) {
         assert_eq!(tree.index_of(&word), Some(number), "{word}");
         assert_eq!(tree.word(number).as_ref(), Some(&word));
         assert_eq!(tree.percentile(number), *percentile, "{word}");
-        let node = tree.root().find(letters).unwrap();
+        let node = tree.root().unwrap().find(letters).unwrap();
         assert_eq!(node.word_value(), Some((*percentile, number)));
     }
     for (start, (mut next, highest)) in starts {
         next.sort_unstable();
         next.dedup();
         let first = match start.is_empty() {
-            true => Some(tree.root()),
-            false => tree.root().find(&start).unwrap().children(),
+            true => tree.root(),
+            false => tree.root().unwrap().find(&start).unwrap().children(),
         };
         let mut found = vec![];
         let mut node = first.unwrap();
@@ -274,7 +274,7 @@ fn check(words: &[(String, u16)]) {
         }
         assert_eq!(found, next, "{start:?}");
         if !start.is_empty() {
-            let node = tree.root().find(&start).unwrap();
+            let node = tree.root().unwrap().find(&start).unwrap();
             let rounded = highest.div_ceil(ROUNDED_TO) * ROUNDED_TO;
             assert_eq!(node.max_child_percentile(), rounded, "{start:?}");
             assert_eq!(node.exact_max_child_percentile(), highest, "{start:?}");
@@ -321,6 +321,91 @@ fn trees_with_one_word_or_none() {
     assert_eq!((empty.index_of("a"), empty.word(0)), (None, None));
     assert_eq!(empty.suggestions("abcd", |_| true), []);
     assert!(empty.similar_words("a").is_empty());
+}
+
+/// The letter of a node that doesn't exist
+const NO_LETTER: &str = "\u{FFFD}";
+
+#[test]
+fn nothing_is_found_in_an_empty_tree() {
+    let (empty, _) = Builder::new().to_owned_tree();
+    assert!(empty.root().is_none());
+    assert_eq!(empty.as_list(usize::MAX, |_, _| true).len(), 0);
+    assert!(empty.as_lookup().is_empty());
+    assert_eq!(empty.to_string(), "");
+    assert_eq!((empty.word_count(), empty.percentile(0)), (0, 0));
+    assert_eq!(empty.word(0), None);
+    // it has a top folder without content
+    assert_eq!(
+        empty.path_and_content_of(""),
+        Some(("/".to_string(), vec![]))
+    );
+    for text in ["", "a", "abcd", NO_LETTER, "\u{FFFD}a", "a\u{FFFD}"] {
+        if !text.is_empty() {
+            assert_eq!(empty.path_and_content_of(text), None, "{text:?}");
+        }
+        assert_eq!(empty.path_of(&format!("{text}ab")), None, "{text:?}");
+        assert_eq!(empty.index_of(text), None);
+        assert_eq!(empty.index_of_plain(text), None);
+        assert!(empty.similar_words(text).is_empty());
+        for similar in [true, false] {
+            let options = SuggestionOptions {
+                caps: Caps::uniform(64),
+                similar,
+            };
+            assert_eq!(empty.suggestions_with(text, |_| true, options), []);
+        }
+        assert_eq!(empty.completions(text, |_| true), []);
+        assert_eq!(
+            empty.corrections_with(text, |_| true, Caps::uniform(64)),
+            []
+        );
+    }
+}
+
+#[test]
+fn searches_find_all_words_without_folders() {
+    let words = [("aa", 1), ("ab", 2), ("ac", 3), ("ad", 4), ("ae", 5)];
+    let words = || [&words[..], &[("af", 6), ("agz", 1000)]].concat();
+    let build = |organize: bool, later: &[(&str, u16)]| {
+        let mut builder = Builder::new();
+        builder.add_words(words());
+        if organize {
+            builder.organize_into_folders(3);
+        }
+        builder.add_words(later.to_vec());
+        builder.to_owned_tree().0
+    };
+    let completions = |tree: &OwnedTree| {
+        let found = tree.completions("a", |_| true).into_iter();
+        found
+            .map(|s| tree.word(s.number).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let expected = ["agz", "af", "ae", "ad", "ac", "ab"];
+    assert_eq!(completions(&build(true, &[])), expected);
+    assert_eq!(completions(&build(false, &[])), expected);
+    let later = build(true, &[("ahxy", 999)]);
+    assert_eq!(completions(&later), ["agz", "ahxy", "af", "ae", "ad", "ac"]);
+}
+
+/// Also if they are organized again
+#[test]
+fn folders_are_those_of_the_last_organizing() {
+    let words = [("aa", 1), ("ab", 2), ("aba", 2), ("abb", 2), ("b", 3)];
+    let (first, last) = words.split_at(3);
+    let mut once = Builder::new();
+    once.add_words(words.to_vec());
+    once.organize_into_folders(2);
+    let mut again = Builder::new();
+    again.add_words(first.to_vec());
+    again.organize_into_folders(1);
+    again.add_words(last.to_vec());
+    again.organize_into_folders(2);
+    assert_eq!(
+        again.to_owned_tree().0.as_bytes(),
+        once.to_owned_tree().0.as_bytes()
+    );
 }
 
 #[test]

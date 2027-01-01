@@ -113,6 +113,7 @@ fn test_basic() {
     let mut selector = MaxArr::<u16, Suggestion>::with_capacity(3);
     nodes
         .root()
+        .unwrap()
         .freq_search(&|_| true, &mut selector, "hi", &mut ledger);
 
     // insta::assert_snapshot!(ledger

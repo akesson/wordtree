@@ -154,7 +154,9 @@ fn main() -> io::Result<()> {
     ] {
         let tree = load(path)?;
         let mut stats = Stats::new();
-        walk(tree.root(), &mut stats);
+        if let Some(root) = tree.root() {
+            walk(root, &mut stats);
+        }
         report(label, path, &stats);
     }
     Ok(())

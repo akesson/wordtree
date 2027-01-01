@@ -36,9 +36,11 @@ impl Builder {
     /// Words that are the same, such as composed and decomposed ones, are one word with the higher percentile.
     ///
     /// # Panics
-    /// If the word is empty
+    /// If the word is empty, or the percentile is above 1000
     pub fn add_word(&mut self, word: &str, percentile: u16) {
-        assert!(!word.is_empty(), "a word has at least one letter");
+        if let Err(reason) = Self::check_word(word, percentile) {
+            panic!("{reason}: {word:?} with percentile {percentile}");
+        }
         let mut current = self.tree.root().id();
         for letter in word.nfc() {
             current = self.tree.child_or_insert(current, letter);
@@ -50,12 +52,22 @@ impl Builder {
         self.added.push(word);
     }
 
+    /// If [`Self::add_word`] accepts it, otherwise the reason
+    pub(crate) fn check_word(word: &str, percentile: u16) -> Result<(), &'static str> {
+        match (word.is_empty(), percentile) {
+            (true, _) => Err("a word has at least one letter"),
+            (false, 1001..) => Err("percentiles are at most 1000"),
+            (false, _) => Ok(()),
+        }
+    }
+
     pub fn add_words(&mut self, words: Vec<(&str, u16)>) {
         for (word, percentile) in words {
             self.add_word(word, percentile);
         }
     }
 
+    /// Without this there are no folders, and words that are added later aren't taken into account.
     pub fn organize_into_folders(&mut self, folder_size: u32) {
         let df_ids: Vec<NodeId> = DftPost::new(self.tree.root(), |n| n.children())
             .map(|(_, n)| n.id())
@@ -63,7 +75,7 @@ impl Builder {
 
         for id in df_ids {
             let mut child_ids = self.tree.child_ids(id);
-            let mut total_words = self.set_sizes_from_children(id, &child_ids);
+            let mut total_words = self.count_words(id, &child_ids);
 
             child_ids.sort_by_key(|i| Reverse(self.tree.val_ref(*i).word_count));
 
@@ -81,20 +93,12 @@ impl Builder {
         }
     }
 
-    fn set_sizes_from_children(&mut self, id: NodeId, child_ids: &[NodeId]) -> u32 {
-        let val = self.tree.val_ref(id);
-        let mut sum: Counts = child_ids
-            .iter()
-            .map(|i| Counts::from(self.tree.get(*i).unwrap()))
-            .sum();
-
-        sum.word_count += if val.word.is_some() { 1 } else { 0 };
-        sum.max_child_percentile = sum.max_child_percentile.max(sum.max_percentile);
+    fn count_words(&mut self, id: NodeId, child_ids: &[NodeId]) -> u32 {
+        let words = child_ids.iter().map(|id| self.tree.val_ref(*id).word_count);
+        let below: u32 = words.sum();
         let val = self.tree.val_mut(id);
-        val.word_count = sum.word_count;
-
-        val.max_child_percentile = sum.max_child_percentile;
-        sum.word_count
+        val.word_count = below + u32::from(val.word.is_some());
+        val.word_count
     }
 
     /// The tree, and the number of each added word, in the order that they were added. The words are numbered in the order
@@ -104,24 +108,37 @@ impl Builder {
         // of each different word, in the order that they were added
         let mut numbers = vec![0; self.word_count as usize];
         let mut next_number = 0..;
-        // the first ones of siblings
-        let mut to_process: VecDeque<NodeRef<NodeData>> =
-            self.tree.root().first_child().into_iter().collect();
-        while let Some(first) = to_process.pop_front() {
+        // of each node
+        let mut parents = Vec::new();
+        // the first ones of siblings, with the position of their parent
+        let mut to_process: VecDeque<(Option<usize>, NodeRef<NodeData>)> = self
+            .tree
+            .root()
+            .first_child()
+            .map(|node| (None, node))
+            .into_iter()
+            .collect();
+        while let Some((parent, first)) = to_process.pop_front() {
             for node in iter::successors(Some(first), |node| node.next_sibling()) {
                 let data = node.value();
-                let first_child = node.first_child();
+                let pos = parents.len();
+                parents.push(parent);
                 nodes.letters.push(data.node_char);
                 nodes.is_last_sibling.push(node.next_sibling().is_none());
                 nodes.is_folder.push(data.is_folder);
                 nodes.percentiles.push(data.word.map(|_| data.percentile));
-                nodes
-                    .highest_below
-                    .push(first_child.map(|_| data.max_child_percentile));
                 if let Some(word) = data.word {
                     numbers[word as usize] = next_number.next().unwrap();
                 }
-                to_process.extend(first_child);
+                to_process.extend(node.first_child().map(|child| (Some(pos), child)));
+            }
+        }
+        nodes.highest_below = vec![None; parents.len()];
+        // children are after their parents, and those without children are words
+        for (pos, parent) in parents.into_iter().enumerate().rev() {
+            if let Some(parent) = parent {
+                let highest = nodes.highest_below[pos].max(nodes.percentiles[pos]);
+                nodes.highest_below[parent] = nodes.highest_below[parent].max(highest);
             }
         }
         let added = self.added.iter().map(|word| numbers[*word as usize]);
@@ -132,44 +149,5 @@ impl Builder {
     pub fn to_owned_tree(self) -> (OwnedTree, Vec<u32>) {
         let (tree, numbers) = self.to_tree();
         (tree.to_owned(), numbers)
-    }
-}
-
-#[derive(Default)]
-struct Counts {
-    word_count: u32,
-    max_percentile: u16,
-    max_child_percentile: u16,
-}
-
-impl Counts {
-    fn from(node: NodeRef<NodeData>) -> Self {
-        let val = node.value();
-        Self {
-            word_count: val.word_count,
-            max_percentile: val.percentile,
-            max_child_percentile: val.max_child_percentile,
-        }
-    }
-    fn add(&mut self, other: &Counts) {
-        self.word_count += other.word_count;
-        self.max_percentile = self.max_percentile.max(other.max_percentile);
-        self.max_child_percentile = self.max_child_percentile.max(other.max_child_percentile);
-    }
-}
-
-impl std::ops::AddAssign<Counts> for Counts {
-    #[inline]
-    fn add_assign(&mut self, other: Counts) {
-        self.add(&other);
-    }
-}
-impl std::iter::Sum for Counts {
-    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
-        let mut aggr = Self::default();
-        for cnt in iter {
-            aggr.add(&cnt)
-        }
-        aggr
     }
 }
