@@ -92,9 +92,9 @@ fn wordtree_corrects_all_edit_kinds_isolated() {
     //   - "aple"   (delete a p; the README's OWN example string) -> finds "apple"
     //   - "appale" (insert an a)               -> finds "apple"
     let mut b = wordtree::Builder::new();
-    b.add_word("apple", 99, 1);
-    b.add_word("apply", 80, 2);
-    b.add_word("apricot", 50, 3);
+    b.add_word("apple", 99);
+    b.add_word("apply", 80);
+    b.add_word("apricot", 50);
     b.organize_into_folders(100);
     let (tree, _) = b.to_owned_tree();
 

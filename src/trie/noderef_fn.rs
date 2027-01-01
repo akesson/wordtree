@@ -101,7 +101,7 @@ impl<'a> NodeRef<'a> {
                 let is_last_searched_char = iter.peek().is_none();
 
                 if is_last_searched_char {
-                    return self.expr_index();
+                    return self.number();
                 }
 
                 if !self.move_to_first_child() {

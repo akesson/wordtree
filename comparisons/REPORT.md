@@ -38,7 +38,8 @@ folding everything into one mmap-able file costs on each.
 
 - **One canonical word list per language** feeds every engine, so a
   [correctness gate](tests/correctness.rs) asserts they all resolve a word to the
-  *same* `expr_index` before any timing is trusted (it does).
+  *same* `expr_index`, or to the same text for wordtree, which numbers the words itself,
+  before any timing is trusted (it does).
 - **Parsing.** Some bundled words contain a bare `"` (`domino"`, `"├─┤`). csv's
   default quoting would treat that as a field quote and swallow whole spans, so
   the loader sets `quoting(false)`; every row then parses and the lists are fully
@@ -225,7 +226,7 @@ Two more honest notes:
 ## 3. Latency
 
 > The latencies were measured with the previous layout of wordtree (8 bytes per node, 21 MiB
-> en). With the current one, suggestions take about 20% longer, and words with many siblings
+> en). With the current one, suggestions take about 15% longer, and words with many siblings
 > are found faster.
 
 Criterion medians. Lookup is in **nanoseconds**; correction/autocomplete in

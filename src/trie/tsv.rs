@@ -6,6 +6,8 @@ use std::io;
 use std::path::Path;
 
 impl Tree {
+    /// The tree of a file with a word and its percentile on each line, and the number of each of these words. Further
+    /// columns are ignored.
     pub fn read_tsv<P>(file: P) -> Result<(OwnedTree, Vec<u32>), io::Error>
     where
         P: AsRef<Path>,
@@ -23,16 +25,17 @@ impl Tree {
         let mut generator = Builder::new();
         for result in rdr.deserialize() {
             let record: Entry = result?;
-            generator.add_word(&record.txt, record.percentile, record.expr_index);
+            generator.add_word(&record.txt, record.percentile);
         }
         generator.organize_into_folders(100);
         Ok(generator.to_owned_tree())
     }
 
+    /// The tree, and the number of the word of each line
     pub fn from_tsv(lines: &[Entry]) -> (OwnedTree, Vec<u32>) {
         let mut generator = Builder::new();
         for entry in lines {
-            generator.add_word(&entry.txt, entry.percentile, entry.expr_index);
+            generator.add_word(&entry.txt, entry.percentile);
         }
 
         generator.organize_into_folders(100);
@@ -44,5 +47,4 @@ impl Tree {
 pub struct Entry {
     txt: String,
     percentile: u16,
-    expr_index: u32,
 }

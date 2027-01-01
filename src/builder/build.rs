@@ -3,7 +3,6 @@ use super::{NodeData, TreeExt};
 use crate::trie::NodeList;
 use crate::{OwnedTree, Tree as WordTree};
 use ego_tree::{NodeId, NodeRef, Tree};
-use nonmax::NonMaxU32;
 use std::cmp::Reverse;
 use std::{collections::VecDeque, iter};
 use unicode_normalization::UnicodeNormalization;
@@ -11,6 +10,10 @@ use unicode_normalization::UnicodeNormalization;
 pub struct Builder {
     /// an alphabetically sorted tree
     tree: Tree<NodeData>,
+    /// Different ones
+    word_count: u32,
+    /// The [`NodeData::word`] of each added word
+    added: Vec<u32>,
 }
 impl Default for Builder {
     fn default() -> Self {
@@ -22,34 +25,34 @@ impl Builder {
     pub fn new() -> Self {
         Builder {
             tree: Tree::new(NodeData::root()),
+            word_count: 0,
+            added: vec![],
         }
     }
 
     // currently splits on char level (unicode scalar), but might be
     // better to split on grapheme level (visual char, might include diacritics etc)
     // https://crates.io/crates/unicode-segmentation
-    pub fn add_word(&mut self, word: &str, percentile: u16, expr_index: u32) {
+    /// Words that are the same, such as composed and decomposed ones, are one word with the higher percentile.
+    ///
+    /// # Panics
+    /// If the word is empty
+    pub fn add_word(&mut self, word: &str, percentile: u16) {
+        assert!(!word.is_empty(), "a word has at least one letter");
         let mut current = self.tree.root().id();
-        let chars: Vec<char> = match unicode_normalization::is_nfc(word) {
-            true => word.chars().collect(),
-            false => word.nfc().collect(),
-        };
-        let last_idx = chars.len() - 1;
-        for (idx, word_char) in chars.into_iter().enumerate() {
-            current = if idx == last_idx {
-                let expr_index = unsafe { NonMaxU32::new_unchecked(expr_index) };
-                self.tree
-                    .update_or_insert_child(current, word_char, percentile, Some(expr_index))
-            } else {
-                self.tree
-                    .update_or_insert_child(current, word_char, 0, None)
-            };
+        for letter in word.nfc() {
+            current = self.tree.child_or_insert(current, letter);
         }
+        let node = self.tree.val_mut(current);
+        node.percentile = node.percentile.max(percentile);
+        let word = *node.word.get_or_insert(self.word_count);
+        self.word_count = self.word_count.max(word + 1);
+        self.added.push(word);
     }
 
-    pub fn add_words(&mut self, words: Vec<(&str, u16, u32)>) {
-        for (word, percentile, expr_index) in words {
-            self.add_word(word, percentile, expr_index);
+    pub fn add_words(&mut self, words: Vec<(&str, u16)>) {
+        for (word, percentile) in words {
+            self.add_word(word, percentile);
         }
     }
 
@@ -85,24 +88,22 @@ impl Builder {
             .map(|i| Counts::from(self.tree.get(*i).unwrap()))
             .sum();
 
-        sum.word_count += if val.expr_index.is_some() { 1 } else { 0 };
+        sum.word_count += if val.word.is_some() { 1 } else { 0 };
         sum.max_child_percentile = sum.max_child_percentile.max(sum.max_percentile);
         let val = self.tree.val_mut(id);
-        val.node_count = sum.node_count + 1;
         val.word_count = sum.word_count;
 
         val.max_child_percentile = sum.max_child_percentile;
         sum.word_count
     }
 
-    /// The tree, and for each of its words the `expr_index` that it was added with. The words are numbered in the order of
-    /// the tree, so that it doesn't have to store other numbers.
-    ///
-    /// Of words that are the same, such as composed and decomposed ones, only the better one is there. The others can be
-    /// found by their text.
+    /// The tree, and the number of each added word, in the order that they were added. The words are numbered in the order
+    /// of the tree, so that it doesn't have to store other numbers. Words that are the same have the same number.
     pub fn to_tree(self) -> (WordTree, Vec<u32>) {
         let mut nodes = NodeList::default();
-        let mut added = Vec::new();
+        // of each different word, in the order that they were added
+        let mut numbers = vec![0; self.word_count as usize];
+        let mut next_number = 0..;
         // the first ones of siblings
         let mut to_process: VecDeque<NodeRef<NodeData>> =
             self.tree.root().first_child().into_iter().collect();
@@ -113,29 +114,29 @@ impl Builder {
                 nodes.letters.push(data.node_char);
                 nodes.is_last_sibling.push(node.next_sibling().is_none());
                 nodes.is_folder.push(data.is_folder);
-                nodes
-                    .percentiles
-                    .push(data.expr_index.map(|_| data.percentile));
+                nodes.percentiles.push(data.word.map(|_| data.percentile));
                 nodes
                     .highest_below
                     .push(first_child.map(|_| data.max_child_percentile));
-                added.extend(data.expr_index.map(|index| index.get()));
+                if let Some(word) = data.word {
+                    numbers[word as usize] = next_number.next().unwrap();
+                }
                 to_process.extend(first_child);
             }
         }
-        (nodes.into(), added)
+        let added = self.added.iter().map(|word| numbers[*word as usize]);
+        (nodes.into(), added.collect())
     }
 
     /// Like [`Self::to_tree`], for using the tree without a file
     pub fn to_owned_tree(self) -> (OwnedTree, Vec<u32>) {
-        let (tree, added) = self.to_tree();
-        (tree.to_owned(), added)
+        let (tree, numbers) = self.to_tree();
+        (tree.to_owned(), numbers)
     }
 }
 
 #[derive(Default)]
 struct Counts {
-    node_count: u32,
     word_count: u32,
     max_percentile: u16,
     max_child_percentile: u16,
@@ -145,14 +146,12 @@ impl Counts {
     fn from(node: NodeRef<NodeData>) -> Self {
         let val = node.value();
         Self {
-            node_count: val.node_count,
             word_count: val.word_count,
             max_percentile: val.percentile,
             max_child_percentile: val.max_child_percentile,
         }
     }
     fn add(&mut self, other: &Counts) {
-        self.node_count += other.node_count;
         self.word_count += other.word_count;
         self.max_percentile = self.max_percentile.max(other.max_percentile);
         self.max_child_percentile = self.max_child_percentile.max(other.max_child_percentile);

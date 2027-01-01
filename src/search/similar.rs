@@ -124,9 +124,9 @@ impl SimilarNode<'_> {
     pub fn typed_word(nodes: &[Self], is_candidate: &impl Fn(u32) -> bool) -> Option<Suggestion> {
         let nodes = nodes.iter().filter(|node| node.as_typed);
         let words = nodes.filter_map(|node| node.node.word_value());
-        let (percentile, expr_index) =
+        let (percentile, number) =
             words.max_by_key(|(percentile, i)| (is_candidate(*i), *percentile))?;
-        Some(Suggestion::matching(percentile, expr_index))
+        Some(Suggestion::matching(percentile, number))
     }
 }
 
@@ -144,10 +144,10 @@ impl<'a> NodeRef<'a> {
         let similar = self.find_similar(&query).into_iter();
         let mut words: Vec<_> = similar
             .filter_map(|similar| {
-                let (percentile, expr_index) = similar.node.word_value()?;
-                let is_exact = exact == Some(expr_index);
+                let (percentile, number) = similar.node.word_value()?;
+                let is_exact = exact == Some(number);
                 let order = (is_exact, similar.as_typed, percentile);
-                Some((similar.same_letters, order, expr_index))
+                Some((similar.same_letters, order, number))
             })
             .collect();
         if words.iter().any(|(same_letters, ..)| *same_letters) {
@@ -160,7 +160,7 @@ impl<'a> NodeRef<'a> {
     /// The word that looks the same, see [`plain_text`]. The most common one if there are several.
     pub(crate) fn index_of_plain(&self, text: &str) -> Option<u32> {
         let chars: Vec<char> = text.chars().map(plain).collect();
-        self.plain_word(&chars).map(|(_, expr_index)| expr_index)
+        self.plain_word(&chars).map(|(_, number)| number)
     }
 
     fn plain_word(&self, chars: &[char]) -> Option<(u16, u32)> {

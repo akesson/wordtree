@@ -8,6 +8,29 @@ pub struct NodeRef<'a> {
     pos: usize,
 }
 
+/// What is below a node that has children. The number of such nodes before it gives both the highest percentile and the
+/// children, and is only counted once.
+#[derive(Clone, Copy)]
+pub struct Below<'a> {
+    node: NodeRef<'a>,
+    parent: usize,
+}
+
+impl<'a> Below<'a> {
+    /// See [`NodeRef::max_child_percentile`]
+    #[inline]
+    pub fn max_percentile(&self) -> u16 {
+        self.node.tree.highest_below(self.parent)
+    }
+
+    /// `None` only if the data is damaged
+    #[inline]
+    pub fn first_child(&self) -> Option<NodeRef<'a>> {
+        let pos = self.node.tree.first_child(self.parent)?;
+        (pos > self.node.pos).then_some(NodeRef { pos, ..self.node })
+    }
+}
+
 impl<'a> NodeRef<'a> {
     pub(super) fn new(tree: &'a ArchivedTree, pos: usize) -> Self {
         Self { tree, pos }
@@ -30,7 +53,7 @@ impl<'a> NodeRef<'a> {
         self.tree.is_word.get(self.pos)
     }
 
-    /// The `(percentile, expr_index)` of this node's word, or `None` for a
+    /// The `(percentile, number)` of this node's word, or `None` for a
     /// non-word node. Callers on the hot path should gate this behind cheaper checks (`is_word`, the edit
     /// distance) and call it once.
     #[inline]
@@ -42,8 +65,8 @@ impl<'a> NodeRef<'a> {
     }
 
     #[inline]
-    pub fn expr_index(&self) -> Option<u32> {
-        self.word_value().map(|(_, expr_index)| expr_index)
+    pub fn number(&self) -> Option<u32> {
+        self.word_value().map(|(_, number)| number)
     }
 
     #[inline]
@@ -59,10 +82,7 @@ impl<'a> NodeRef<'a> {
     /// The highest percentile of the words below this node, rounded up to a multiple of 4. 0 if there are none.
     #[inline]
     pub fn max_child_percentile(&self) -> u16 {
-        match self.has_children() {
-            true => self.tree.max_child_percentile(self.pos),
-            false => 0,
-        }
+        self.below().map_or(0, |below| below.max_percentile())
     }
 
     /// Like [`Self::max_child_percentile`], but exact. It's looked up in the children, so it takes longer.
@@ -77,9 +97,8 @@ impl<'a> NodeRef<'a> {
             loop {
                 highest = highest.max(node.percentile());
                 // the highest one is rounded to the same
-                if node.max_child_percentile() == rounded {
-                    to_search.extend(node.children());
-                }
+                let below = node.below().filter(|b| b.max_percentile() == rounded);
+                to_search.extend(below.and_then(|below| below.first_child()));
                 if !node.move_to_next_sibling() {
                     break;
                 }
@@ -111,8 +130,15 @@ impl<'a> NodeRef<'a> {
     /// to the first child, otherwise returns None
     #[inline]
     pub fn children(&self) -> Option<NodeRef<'a>> {
-        let pos = self.tree.first_child(self.pos)?;
-        Some(Self { pos, ..*self })
+        self.below()?.first_child()
+    }
+
+    #[inline]
+    pub(crate) fn below(&self) -> Option<Below<'a>> {
+        self.has_children().then(|| Below {
+            node: *self,
+            parent: self.tree.has_children.count_before(self.pos),
+        })
     }
 
     /// If node has children, then moves to first child

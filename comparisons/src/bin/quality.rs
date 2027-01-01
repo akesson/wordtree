@@ -117,7 +117,7 @@ fn main() {
             let got: Vec<String> = tree
                 .corrections_with(&q.text, |_| true, Caps::uniform(64))
                 .into_iter()
-                .filter_map(|s| tree.word(s.expr_index))
+                .filter_map(|s| tree.word(s.number))
                 .collect();
             ex_counts.push(got.len() as f64);
             let truth = ground_truth_dl1(&ds, &q.text);

@@ -18,7 +18,7 @@ impl Random {
     }
 }
 
-/// Returns (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, expr_index)
+/// Returns (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, number)
 fn read(tree: &ArchivedTree, pos: usize) -> (usize, char, u16, bool, u16, bool, Option<u32>) {
     let cursor = NodeRef::new(tree, pos);
     (
@@ -28,7 +28,7 @@ fn read(tree: &ArchivedTree, pos: usize) -> (usize, char, u16, bool, u16, bool, 
         cursor.is_folder(),
         cursor.max_child_percentile(),
         cursor.is_last_sibling(),
-        cursor.expr_index(),
+        cursor.number(),
     )
 }
 
@@ -36,23 +36,23 @@ fn read(tree: &ArchivedTree, pos: usize) -> (usize, char, u16, bool, u16, bool, 
 fn test_serialize() {
     let mut generator = Builder::new();
     generator.add_words(vec![
-        ("aa", 21, 1),
-        ("ab1", 22, 2),
-        ("ab2", 23, 3),
-        ("add", 24, 4),
-        ("aee", 25, 5),
-        ("aff", 26, 6),
-        ("aff1", 27, 7),
-        ("aff2", 28, 8),
-        ("aff3", 29, 9),
-        ("aft", 30, 10),
-        ("agg", 31, 11),
+        ("aa", 21),
+        ("ab1", 22),
+        ("ab2", 23),
+        ("add", 24),
+        ("aee", 25),
+        ("aff", 26),
+        ("aff1", 27),
+        ("aff2", 28),
+        ("aff3", 29),
+        ("aft", 30),
+        ("agg", 31),
     ]);
 
     generator.organize_into_folders(3);
 
-    let (tree, added) = generator.to_owned_tree();
-    // (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, expr_index)
+    let (tree, numbers) = generator.to_owned_tree();
+    // (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, number)
     assert_eq!(read(&tree, 0), (1, 'a', 0, true, 32, true, None)); // a:
     assert_eq!(read(&tree, 1), (0, 'a', 21, false, 0, false, Some(0))); // aa
     assert_eq!(read(&tree, 2), (7, 'b', 0, true, 24, false, None)); // ab:
@@ -71,7 +71,7 @@ fn test_serialize() {
     assert_eq!(read(&tree, 15), (0, '2', 28, false, 0, false, Some(9))); // aff2
     assert_eq!(read(&tree, 16), (0, '3', 29, false, 0, true, Some(10))); // aff3
 
-    assert_eq!(added, [1, 2, 3, 4, 5, 6, 10, 11, 7, 8, 9]);
+    assert_eq!(numbers, [0, 1, 2, 3, 4, 5, 8, 9, 10, 6, 7]);
 
     assert_snapshot!(*tree);
 }
@@ -80,17 +80,17 @@ fn test_serialize() {
 fn test_iter() {
     let mut generator = Builder::new();
     generator.add_words(vec![
-        ("aa", 21, 1),
-        ("ab1", 22, 2),
-        ("ab2", 23, 3),
-        ("add", 24, 4),
-        ("aee", 25, 5),
-        ("aff", 26, 6),
-        ("aff1", 27, 7),
-        ("aff2", 28, 8),
-        ("aff3", 29, 9),
-        ("aft", 30, 10),
-        ("agg", 31, 11),
+        ("aa", 21),
+        ("ab1", 22),
+        ("ab2", 23),
+        ("add", 24),
+        ("aee", 25),
+        ("aff", 26),
+        ("aff1", 27),
+        ("aff2", 28),
+        ("aff3", 29),
+        ("aft", 30),
+        ("agg", 31),
     ]);
 
     generator.organize_into_folders(3);
@@ -117,14 +117,14 @@ fn test_iter() {
 fn test_path() {
     let mut generator = Builder::new();
     let words = vec![
-        ("ad1", 2, 1),
-        ("ad2", 2, 2),
-        ("ad3", 2, 3),
-        ("add", 2, 4),
-        ("adder", 2, 5),
-        ("adder1", 2, 6),
-        ("adder2", 2, 7),
-        ("addition", 2, 8),
+        ("ad1", 2),
+        ("ad2", 2),
+        ("ad3", 2),
+        ("add", 2),
+        ("adder", 2),
+        ("adder1", 2),
+        ("adder2", 2),
+        ("addition", 2),
     ];
     generator.add_words(words.clone());
     generator.organize_into_folders(3);
@@ -148,13 +148,13 @@ fn test_path() {
 fn test_folders_and_words() {
     let mut generator = Builder::new();
     generator.add_words(vec![
-        ("add", 2, 1),
-        ("adder", 2, 2),
-        ("aardvark", 2, 3),
-        ("apple", 2, 4),
-        ("addition", 2, 5),
-        ("ape", 2, 6),
-        ("app", 2, 7),
+        ("add", 2),
+        ("adder", 2),
+        ("aardvark", 2),
+        ("apple", 2),
+        ("addition", 2),
+        ("ape", 2),
+        ("app", 2),
     ]);
 
     generator.organize_into_folders(3);
@@ -214,43 +214,42 @@ fn random_words(random: &mut Random, count: usize) -> Vec<String> {
     words
 }
 
-/// What the tree has to contain, in its order: first the shorter words
-type Reference = BTreeMap<(usize, Vec<char>), (u16, u32)>;
+/// What the tree has to contain with the percentiles, in its order: first the shorter words
+type Reference = BTreeMap<(usize, Vec<char>), u16>;
 
 fn tree_and_reference(words: &[(String, u16)]) -> (OwnedTree, Vec<u32>, Reference) {
     let mut builder = Builder::new();
     let mut reference = Reference::new();
-    for ((word, percentile), index) in words.iter().zip(1000..) {
-        builder.add_word(word, *percentile, index);
+    for (word, percentile) in words {
+        builder.add_word(word, *percentile);
         let letters: Vec<char> = word.nfc().collect();
-        let word = (letters.len(), letters);
-        let same = reference.entry(word).or_insert((*percentile, index));
-        if *percentile > same.0 {
-            *same = (*percentile, index);
-        }
+        let highest = reference.entry((letters.len(), letters)).or_default();
+        *highest = (*percentile).max(*highest);
     }
     builder.organize_into_folders(10);
-    let (tree, added) = builder.to_owned_tree();
-    (tree, added, reference)
+    let (tree, numbers) = builder.to_owned_tree();
+    (tree, numbers, reference)
 }
 
 fn check(words: &[(String, u16)]) {
-    let (tree, added, reference) = tree_and_reference(words);
-    let expected: Vec<u32> = reference.values().map(|word| word.1).collect();
-    assert_eq!(added, expected);
+    let (tree, numbers, reference) = tree_and_reference(words);
+    assert_eq!(numbers.len(), words.len());
+    for ((word, _), number) in words.iter().zip(numbers) {
+        assert_eq!(tree.word(number), Some(word.nfc().collect()));
+    }
     assert_eq!(tree.word_count() as usize, reference.len());
     assert_eq!(tree.word(tree.word_count()), None);
 
     // everything that starts a word, with its next letters and the highest percentile below it
     let mut starts: BTreeMap<Vec<char>, (Vec<char>, u16)> = BTreeMap::new();
-    for ((_, letters), (percentile, _)) in &reference {
+    for ((_, letters), percentile) in &reference {
         for i in 0..letters.len() {
             let start = starts.entry(letters[..i].to_vec()).or_default();
             start.0.push(letters[i]);
             start.1 = start.1.max(*percentile);
         }
     }
-    for (((_, letters), (percentile, _)), number) in reference.iter().zip(0..) {
+    for (((_, letters), percentile), number) in reference.iter().zip(0..) {
         let word: String = letters.iter().collect();
         assert_eq!(tree.index_of(&word), Some(number), "{word}");
         assert_eq!(tree.word(number).as_ref(), Some(&word));
@@ -317,23 +316,33 @@ fn trees_with_one_word_or_none() {
         check(&[(word.to_string(), 0)]);
         check(&[(word.to_string(), 1000)]);
     }
-    let (empty, added) = Builder::new().to_owned_tree();
-    assert!(added.is_empty());
+    let (empty, numbers) = Builder::new().to_owned_tree();
+    assert!(numbers.is_empty());
     assert_eq!((empty.index_of("a"), empty.word(0)), (None, None));
     assert_eq!(empty.suggestions("abcd", |_| true), []);
     assert!(empty.similar_words("a").is_empty());
 }
 
 #[test]
-fn the_better_one_of_the_same_words_is_kept() {
-    for (composed, decomposed, kept) in [(5, 4, 7), (4, 5, 8), (5, 5, 7)] {
+fn same_words_have_the_same_number() {
+    for percentiles in [(5, 4), (4, 5), (5, 5)] {
         let mut builder = Builder::new();
-        builder.add_word("\u{e9}", composed, 7);
-        builder.add_word("e\u{301}", decomposed, 8);
-        let (tree, added) = builder.to_owned_tree();
-        assert_eq!(added, [kept]);
-        assert_eq!(tree.word(0).as_deref(), Some("\u{e9}"));
+        builder.add_word("z", 1);
+        builder.add_word("\u{e9}", percentiles.0);
+        builder.add_word("a", 2);
+        builder.add_word("e\u{301}", percentiles.1);
+        builder.add_word("z", 0);
+        let (tree, numbers) = builder.to_owned_tree();
+        assert_eq!(numbers, [1, 2, 0, 2, 1]);
+        assert_eq!(tree.word(2).as_deref(), Some("\u{e9}"));
+        assert_eq!([0, 1, 2].map(|i| tree.percentile(i)), [2, 1, 5]);
     }
+}
+
+#[test]
+#[should_panic = "a word has at least one letter"]
+fn empty_word() {
+    Builder::new().add_word("", 5);
 }
 
 /// Each child is after its parent, so this ends also when the data is damaged
@@ -377,7 +386,7 @@ fn is_part_of_other_data() {
         tree: Tree,
     }
     let mut builder = Builder::new();
-    builder.add_word("hus", 5, 0);
+    builder.add_word("hus", 5);
     let (tree, _) = builder.to_tree();
     let name = "Svenska".to_string();
     let bytes = rkyv::to_bytes::<rancor::Error>(&Language { name, tree }).unwrap();
@@ -390,7 +399,7 @@ fn is_part_of_other_data() {
 #[should_panic = "percentiles are at most 1000"]
 fn too_high_percentile() {
     let mut builder = Builder::new();
-    builder.add_word("ab", 1001, 0);
+    builder.add_word("ab", 1001);
     builder.organize_into_folders(10);
     builder.to_tree();
 }

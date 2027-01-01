@@ -12,10 +12,10 @@ fn corrects_a_single_edit_typo() {
     let got = tree.corrections("alxa", |_| true);
     assert!(
         got.iter()
-            .any(|s| s.kind == SuggestionType::Spelling && s.expr_index == 1),
+            .any(|s| s.kind == SuggestionType::Spelling && s.number == 1),
         "alla not corrected as a Spelling: {got:?}"
     );
-    let idx: Vec<u32> = got.iter().map(|s| s.expr_index).collect();
+    let idx: Vec<u32> = got.iter().map(|s| s.number).collect();
     assert!(
         !idx.contains(&2),
         "alle is distance 2, must be excluded: {idx:?}"
@@ -104,11 +104,11 @@ fn includes_matching_when_query_is_a_word() {
         SuggestionType::Matching,
         "exact word not first: {got:?}"
     );
-    assert_eq!(got[0].expr_index, 1);
+    assert_eq!(got[0].number, 1);
     // "alle" is one substitution from "alla" -> a Spelling
     assert!(
         got.iter()
-            .any(|s| s.kind == SuggestionType::Spelling && s.expr_index == 2),
+            .any(|s| s.kind == SuggestionType::Spelling && s.number == 2),
         "neighbour not corrected: {got:?}"
     );
 }
@@ -120,7 +120,7 @@ fn is_candidate_filter_excludes_words() {
     let all: Vec<u32> = tree
         .corrections("alxa", |_| true)
         .into_iter()
-        .map(|s| s.expr_index)
+        .map(|s| s.number)
         .collect();
     assert!(
         all.contains(&1) && all.contains(&2),
@@ -129,7 +129,7 @@ fn is_candidate_filter_excludes_words() {
     let filtered: Vec<u32> = tree
         .corrections("alxa", |i| i != 2)
         .into_iter()
-        .map(|s| s.expr_index)
+        .map(|s| s.number)
         .collect();
     assert!(
         filtered.contains(&1) && !filtered.contains(&2),

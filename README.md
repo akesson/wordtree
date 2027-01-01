@@ -20,9 +20,10 @@ about it:
   results by word frequency so common words surface first. `completions()` and
   `corrections()` give either half alone, and the `Caps` budget turns the short
   as-you-type list into an exhaustive spell-check when you need every candidate.
-- **What does this word point to?** Every word carries a numeric index you assign
-  (`index_of("apple") → 1`), so a match lands directly in your own table of
-  definitions, translations or products — no second lookup structure.
+- **What does this word point to?** The tree numbers its words from 0, without gaps
+  (`index_of("apple") → 0`), and `word(0)` gives the text back. So order your own table of
+  definitions, translations or products by that number, and a match lands directly in
+  it — no second lookup structure, and no second copy of the words.
 - **What's in the list?** Words are grouped into folders of ~100 (`path_of`), so a
   UI can offer a drill-down index for browsing, not just a search box.
 
@@ -42,18 +43,24 @@ wordtree on its own axis; wordtree's case is all three jobs from one file.
 ```rust
 use wordtree::{Builder, Caps, SuggestionOptions};
 
-// Build a tree from (word, percentile, expr_index) entries.
+// Build a tree from words and how common they are, from 0 to 1000.
 let mut builder = Builder::new();
-builder.add_word("apple", 99, 1);
-builder.add_word("apply", 80, 2);
-builder.add_word("apricot", 50, 3);
+builder.add_word("apple", 99);
+builder.add_word("apply", 80);
+builder.add_word("apricot", 50);
 builder.organize_into_folders(100); // ~100 words per browsable folder
-// The words get new numbers, and `added[number]` is the expr_index from above.
-let (tree, added) = builder.to_owned_tree();
+// The number of each word, in the order that they were added.
+let (tree, numbers) = builder.to_owned_tree();
 
-// Exact word -> expression-index lookup.
+// For example, to order your own data by them.
+let mut colors = vec![""; tree.word_count() as usize];
+for (number, color) in numbers.iter().zip(["red", "", "orange"]) {
+    colors[*number as usize] = color;
+}
+
+// Exact word -> number lookup.
 let apple = tree.index_of("apple").unwrap();
-assert_eq!(added[apple as usize], 1);
+assert_eq!(colors[apple as usize], "red");
 
 // The tree also has the texts, so they don't have to be stored elsewhere.
 assert_eq!(tree.word(apple).as_deref(), Some("apple"));
@@ -62,11 +69,11 @@ assert_eq!(tree.word(apple).as_deref(), Some("apple"));
 let _path = tree.path_of("apricot");
 
 // Typo-tolerant autocomplete for a (mis)typed query; the closure filters
-// which expression indices are acceptable candidates. "aple" is a deletion typo
+// which words are acceptable candidates, by their number. "aple" is a deletion typo
 // of "apple"; length-changing edits (indels) within edit distance 1 are
 // corrected, so "apple" is among the suggestions.
-let suggestions = tree.suggestions("aple", |_expr_index| true);
-assert!(suggestions.iter().any(|s| s.expr_index == apple));
+let suggestions = tree.suggestions("aple", |_number| true);
+assert!(suggestions.iter().any(|s| s.number == apple));
 
 // Need only one half? `completions()` is autocomplete only (no edit-distance walk,
 // much cheaper); `corrections()` is spelling correction only (no prefix completion).
@@ -83,7 +90,7 @@ let _all = tree.corrections_with("aple", |_| true, Caps::uniform(64));
 // also finds the words that differ in that, or in the kind of apostrophe.
 let options = SuggestionOptions { similar: true, ..Default::default() };
 let similar = tree.suggestions_with("Áppl", |_| true, options);
-assert!(similar.iter().any(|s| s.expr_index == apple));
+assert!(similar.iter().any(|s| s.number == apple));
 ```
 
 `to_tree()` returns a `Tree` to store in a file with `rkyv`, on its own or as a part of other
@@ -126,12 +133,12 @@ folders such that, where possible, at most ~100 words land in each folder.
 ## Uses
 
 The three jobs above map onto the structure: folder-marked nodes drive the browsable
-index, the char-path to a node yields its expression index, and a frequency-ranked walk
+index, the char-path to a node yields the number of the word, and a frequency-ranked walk
 produces typo-tolerant autocomplete.
 
 The design targets alphabetic scripts (tens of distinct characters per language).
 Logographic scripts work, but suggestions are slow, since the walk visits every first letter:
-5 ms for Chinese with its 29,000, against 0.08 ms for English.
+5 ms for Chinese with its 29,000, against 0.07 ms for English.
 
 ## Node layout
 
@@ -170,7 +177,7 @@ The highest percentile of the words below powers the
 walk: a subtree whose best percentile can't beat the current top-k is skipped.
 
 English takes 6.6 MiB, and 3.5 MB when compressed with zstd. Before, with 8 bytes per node and
-5 per word, it was 21.1 MiB, and suggestions were about 20% faster.
+5 per word, it was 21.1 MiB, and suggestions were about 15% faster.
 
 ## Edit distance
 

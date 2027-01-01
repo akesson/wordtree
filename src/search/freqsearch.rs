@@ -54,12 +54,12 @@ impl<'a> NodeRef<'a> {
                     String::new()
                 };
 
-                let keep = if let Some((percentile, expr_index)) = childcursor.word_value() {
+                let keep = if let Some((percentile, number)) = childcursor.word_value() {
                     if selector.accepts(percentile) {
                         // it can be found from two corrections, `about` from both `abou` and `about`
-                        let is_new = selector.iter().all(|s| s.expr_index != expr_index);
-                        if is_new && is_candidate(expr_index) {
-                            selector.add(Suggestion::extension(percentile, expr_index));
+                        let is_new = selector.iter().all(|s| s.number != number);
+                        if is_new && is_candidate(number) {
+                            selector.add(Suggestion::extension(percentile, number));
                             WordKept
                         } else {
                             CandidateDiscarded
@@ -74,9 +74,11 @@ impl<'a> NodeRef<'a> {
                 // The queue receives a fresh child node (not the borrowed
                 // `childcursor`), so the push can happen in-branch and
                 // `record_freq` records once afterwards.
-                let search = if !selector.accepts(childcursor.max_child_percentile()) {
+                let below = childcursor.below();
+                let highest = below.map_or(0, |below| below.max_percentile());
+                let search = if !selector.accepts(highest) {
                     MaxChildPercentileTooSmall
-                } else if let Some(child) = childcursor.children() {
+                } else if let Some(child) = below.and_then(|below| below.first_child()) {
                     to_search.push_back((child, path.clone()));
                     DoSearch
                 } else {
@@ -99,10 +101,10 @@ fn test_basic() {
 
     let mut generator = crate::Builder::new();
     generator.add_words(vec![
-        ("abcd", 121, 1),
-        ("a123", 132, 2),
-        ("ab23", 112, 6),
-        ("abc3", 143, 7),
+        ("abcd", 121),
+        ("a123", 132),
+        ("ab23", 112),
+        ("abc3", 143),
     ]);
     generator.organize_into_folders(3);
 

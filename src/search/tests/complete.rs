@@ -138,7 +138,7 @@ fn is_candidate_filter_excludes_words() {
     let all: Vec<u32> = tree
         .completions("app", |_| true)
         .into_iter()
-        .map(|s| s.expr_index)
+        .map(|s| s.number)
         .collect();
     assert!(
         all.contains(&1) && all.contains(&2),
@@ -147,7 +147,7 @@ fn is_candidate_filter_excludes_words() {
     let filtered: Vec<u32> = tree
         .completions("app", |i| i != 2)
         .into_iter()
-        .map(|s| s.expr_index)
+        .map(|s| s.number)
         .collect();
     assert!(
         filtered.contains(&1) && !filtered.contains(&2),

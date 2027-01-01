@@ -14,7 +14,7 @@ pub const LANGS: [&str; 2] = ["en", "sv"];
 /// One dictionary row: `word \t percentile \t expr_index` (TSV column order).
 ///
 /// `percentile` is wordtree's frequency signal (0..=1000, higher = more common);
-/// `expr_index` is the external id `index_of` resolves to.
+/// `expr_index` is the external id that the other engines resolve a word to. wordtree has its own numbers.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Row {
     pub word: String,
@@ -35,7 +35,7 @@ pub fn data_path(lang: &str) -> String {
 ///
 /// De-duplication keeps the *first* occurrence of each word, and the identical
 /// `rows` slice is fed to every engine — so a correctness gate can assert they
-/// all resolve a word to the same `expr_index`.
+/// all resolve a word to the same `expr_index`, or to the same text for wordtree.
 pub struct Dataset {
     pub lang: String,
     pub rows: Vec<Row>,
@@ -109,7 +109,7 @@ pub fn read_rows(path: &str) -> Vec<Row> {
 pub fn build_wordtree(rows: &[Row]) -> wordtree::OwnedTree {
     let mut b = wordtree::Builder::new();
     for r in rows {
-        b.add_word(&r.word, r.percentile, r.expr_index);
+        b.add_word(&r.word, r.percentile);
     }
     b.organize_into_folders(100);
     b.to_owned_tree().0
@@ -230,7 +230,7 @@ pub fn build_pruning_trie(rows: &[Row]) -> pruning_radix_trie::PruningRadixTrie<
 pub fn wordtree_suggest_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.suggestions(q, |_| true)
         .into_iter()
-        .filter_map(|s| tree.word(s.expr_index))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 
@@ -240,7 +240,7 @@ pub fn wordtree_suggest_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<Str
 pub fn wordtree_complete_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.completions(q, |_| true)
         .into_iter()
-        .filter_map(|s| tree.word(s.expr_index))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 
@@ -249,7 +249,7 @@ pub fn wordtree_complete_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<St
 pub fn wordtree_correct_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.corrections(q, |_| true)
         .into_iter()
-        .filter_map(|s| tree.word(s.expr_index))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 

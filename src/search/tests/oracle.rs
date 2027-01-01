@@ -68,7 +68,7 @@ fn engine_corrections(q: &str) -> Vec<(String, u16)> {
         .filter(|s| matches!(s.kind, SuggestionType::Matching | SuggestionType::Spelling))
         .filter_map(|s| {
             lookup
-                .get(&s.expr_index)
+                .get(&s.number)
                 .map(|e| (e.path.clone(), e.percentile))
         })
         .collect()

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 pub struct TreeEntry {
     pub path: String,
     pub is_folder: bool,
-    pub expr_index: Option<u32>,
+    pub number: Option<u32>,
     pub percentile: u16,
     pub max_child_percentile: u16,
 }
@@ -15,7 +15,7 @@ impl ArchivedTree {
         HashMap::from_iter(
             self.as_list(usize::MAX, |_, _| true)
                 .into_iter()
-                .filter_map(|item| item.expr_index.map(|idx| (idx, item))),
+                .filter_map(|item| item.number.map(|idx| (idx, item))),
         )
     }
 
@@ -40,7 +40,7 @@ impl NodeRef<'_> {
                 found.push(TreeEntry {
                     path: path.clone(),
                     is_folder: self.is_folder(),
-                    expr_index: self.expr_index(),
+                    number: self.number(),
                     percentile: self.percentile(),
                     max_child_percentile: self.max_child_percentile(),
                 })

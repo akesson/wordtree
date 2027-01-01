@@ -84,7 +84,7 @@ fn every_word_matches_itself() {
         let matched =
             SV.0.suggestions(&w, |_| true)
                 .into_iter()
-                .any(|s| s.kind == SuggestionType::Matching && s.expr_index == idx);
+                .any(|s| s.kind == SuggestionType::Matching && s.number == idx);
         assert!(matched, "word {w:?} (idx {idx}) did not match itself");
     }
 }

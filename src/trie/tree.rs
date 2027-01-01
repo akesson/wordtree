@@ -107,16 +107,10 @@ impl ArchivedTree {
         last.unwrap_or(pos).min(self.letters.len())
     }
 
+    /// By the number of nodes with children before the parent
     #[inline]
-    pub(super) fn first_child(&self, pos: usize) -> Option<usize> {
-        if !self.has_children.get(pos) {
-            return None;
-        }
-        let first = self
-            .is_last_sibling
-            .position_of(self.has_children.count_before(pos))?
-            + 1;
-        (first > pos).then_some(first)
+    pub(super) fn first_child(&self, parent: usize) -> Option<usize> {
+        Some(self.is_last_sibling.position_of(parent)? + 1)
     }
 
     fn parent(&self, pos: usize) -> Option<usize> {
@@ -125,9 +119,10 @@ impl ArchivedTree {
         (parent < pos).then_some(parent)
     }
 
+    /// By the number of nodes with children before this one
     #[inline]
-    pub(super) fn max_child_percentile(&self, pos: usize) -> u16 {
-        let highest = self.highest_below.get(self.has_children.count_before(pos));
+    pub(super) fn highest_below(&self, parent: usize) -> u16 {
+        let highest = self.highest_below.get(parent);
         highest.map_or(0, |highest| u16::from(*highest) * ROUNDED_TO)
     }
 }
@@ -138,14 +133,14 @@ impl ArchivedTree {
         NodeRef::new(self, 0)
     }
 
-    /// The number of words. Their numbers, the `expr_index`, are less than this.
+    /// The number of words. Their numbers, the `number`, are less than this.
     pub fn word_count(&self) -> u32 {
         self.percentiles.len() as u32
     }
 
     /// The text of a word, which is [NFC](unicode_normalization::UnicodeNormalization::nfc).
-    pub fn word(&self, expr_index: u32) -> Option<String> {
-        let mut pos = self.is_word.position_of(expr_index as usize)?;
+    pub fn word(&self, number: u32) -> Option<String> {
+        let mut pos = self.is_word.position_of(number as usize)?;
         let mut letters = vec![self.char(pos)];
         while let Some(parent) = self.parent(pos) {
             letters.push(self.char(parent));
@@ -156,8 +151,8 @@ impl ArchivedTree {
 
     /// How common a word is
     #[inline]
-    pub fn percentile(&self, expr_index: u32) -> u16 {
-        let percentile = self.percentiles.get(expr_index as usize);
+    pub fn percentile(&self, number: u32) -> u16 {
+        let percentile = self.percentiles.get(number as usize);
         percentile.map_or(0, |percentile| percentile.to_native())
     }
 
@@ -266,12 +261,12 @@ fn tree_dump(path: &str, level: usize, mut childcursor: NodeRef, tree: &mut Vec<
             tree.push(format!("{}{}:", indent, childcursor.char()));
         }
         let path = crate::add_to_path(path, childcursor.char());
-        if let Some(expr_index) = childcursor.expr_index() {
+        if let Some(number) = childcursor.number() {
             tree.push(format!(
                 "{}{}    (idx: {}, {}% & max: {}%)",
                 indent,
                 path,
-                expr_index,
+                number,
                 childcursor.percentile(),
                 childcursor.max_child_percentile(),
             ));

@@ -139,10 +139,10 @@ impl<'a> NodeRef<'a> {
             } else if dist <= k {
                 // a complete word within edit distance — a spelling correction
                 match cursor.word_value() {
-                    Some((percentile, expr_index)) => {
+                    Some((percentile, number)) => {
                         if spellings.accepts(percentile) {
-                            if is_candidate(expr_index) {
-                                spellings.add(Suggestion::spelling(percentile, expr_index));
+                            if is_candidate(number) {
+                                spellings.add(Suggestion::spelling(percentile, number));
                                 WordKept
                             } else {
                                 CandidateDiscarded
@@ -221,12 +221,7 @@ fn test_direct() {
     use crate::search::StateLedger;
 
     let mut generator = crate::Builder::new();
-    generator.add_words(vec![
-        ("abcd", 0, 1),
-        ("a123", 0, 2),
-        ("ab23", 0, 6),
-        ("abc3", 0, 7),
-    ]);
+    generator.add_words(vec![("abcd", 0), ("a123", 0), ("ab23", 0), ("abc3", 0)]);
     generator.organize_into_folders(3);
 
     let nodes = generator.to_owned_tree().0;
