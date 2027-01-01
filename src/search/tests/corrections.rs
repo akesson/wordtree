@@ -4,7 +4,6 @@
 //! prefix extensions — the spell-check slice of the combined suggestions().
 
 use super::{SV_TREE, SuggestionType, first_char_neighbours, tree_of};
-use crate::trie::TreeFn;
 
 #[test]
 fn corrects_a_single_edit_typo() {

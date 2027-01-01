@@ -1,5 +1,5 @@
 use super::{NodeRef, Suggestion};
-use std::{cmp::Reverse, ops::Deref};
+use std::cmp::Reverse;
 use unicode_normalization::{
     UnicodeNormalization,
     char::{canonical_combining_class, decompose_canonical},
@@ -110,15 +110,15 @@ impl Compare {
 }
 
 /// A node that is spelled as the typed text, except for upper case, accents and apostrophes
-pub(super) struct SimilarNode<'a, V: Deref<Target = [u8]>> {
-    pub node: NodeRef<'a, V>,
+pub(super) struct SimilarNode<'a> {
+    pub node: NodeRef<'a>,
     /// If it could be exactly what was typed, see [`is_typed`]
     pub as_typed: bool,
     /// If it has the same accents
     pub same_letters: bool,
 }
 
-impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
+impl SimilarNode<'_> {
     /// The word that was typed, if there is no exact one. Like that one, it doesn't have to be a
     /// candidate.
     pub fn typed_word(nodes: &[Self], is_candidate: &impl Fn(u32) -> bool) -> Option<Suggestion> {
@@ -130,14 +130,14 @@ impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
     }
 }
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
-    pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a, V>> {
+impl<'a> NodeRef<'a> {
+    pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a>> {
         let mut found = Vec::new();
         self.add_similar(query, (true, true), &mut found);
         found
     }
 
-    /// See [`crate::TreeFn::similar_words`]
+    /// See [`crate::ArchivedTree::similar_words`]
     pub(crate) fn similar_words(&self, text: &str) -> Vec<u32> {
         let query: Vec<char> = text.chars().collect();
         let exact = self.clone().index_of(text);
@@ -165,7 +165,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
 
     fn plain_word(&self, chars: &[char]) -> Option<(u16, u32)> {
         let (first, rest) = chars.split_first()?;
-        let mut node = self.clone();
+        let mut node = *self;
         let mut best = None;
         loop {
             if plain(node.char()) == *first {
@@ -185,20 +185,19 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         &self,
         query: &[char],
         (as_typed, same_letters): (bool, bool),
-        found: &mut Vec<SimilarNode<'a, V>>,
+        found: &mut Vec<SimilarNode<'a>>,
     ) {
         let Some((typed, rest)) = query.split_first() else {
             return;
         };
         let base = base_letter(*typed);
-        let mut node = self.clone();
+        let mut node = *self;
         loop {
             let c = node.char();
             if base_letter(c) == base {
                 let as_typed = as_typed && is_typed(*typed, c);
                 let same_letters = same_letters && is_same_letter(*typed, c);
                 if rest.is_empty() {
-                    let node = node.clone();
                     found.push(SimilarNode {
                         node,
                         as_typed,

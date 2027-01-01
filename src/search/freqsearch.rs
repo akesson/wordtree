@@ -4,11 +4,10 @@ use super::ledger::SearchDecision::{DoSearch, MaxChildPercentileTooSmall, NoChil
 
 use super::{MaxArr, NodeRef, Suggestion};
 use std::collections::VecDeque;
-use std::ops::Deref;
 
 pub type TracePath = String;
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+impl<'a> NodeRef<'a> {
     /// Selects the words with the highest percentile that start with the text of this node, without
     /// that text itself.
     pub fn search_below<F, L: Ledger>(
@@ -38,14 +37,14 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     ) where
         F: Fn(u32) -> bool,
     {
-        let mut to_search: VecDeque<(NodeRef<'a, V>, TracePath)> = VecDeque::new();
+        let mut to_search: VecDeque<(NodeRef<'a>, TracePath)> = VecDeque::new();
 
         let seed = if L::ACTIVE {
             path.to_string()
         } else {
             String::new()
         };
-        to_search.push_back((self.clone(), seed));
+        to_search.push_back((*self, seed));
 
         while let Some((mut childcursor, path)) = to_search.pop_front() {
             loop {
@@ -97,7 +96,6 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
 #[test]
 fn test_basic() {
     use crate::search::NoLedger;
-    use crate::trie::TreeFn;
 
     let mut generator = crate::Builder::new();
     generator.add_words(vec![
@@ -108,7 +106,7 @@ fn test_basic() {
     ]);
     generator.organize_into_folders(3);
 
-    let nodes = generator.to_tree();
+    let nodes = generator.to_owned_tree().0;
     let mut ledger = NoLedger::default();
     let mut selector = MaxArr::<u16, Suggestion>::with_capacity(3);
     nodes
@@ -122,7 +120,7 @@ fn test_basic() {
     //     .join("\n"));
 
     assert_eq!(
-        "Extension 2 13.2%, Extension 1 12.1%, Extension 7 14.3%",
+        "Extension 0 13.2%, Extension 3 12.1%, Extension 2 14.3%",
         selector.to_string()
     )
 }

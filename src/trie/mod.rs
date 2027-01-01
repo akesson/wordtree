@@ -1,8 +1,8 @@
-mod data;
-mod node;
+mod bits;
+mod letters;
+mod levels;
 mod noderef;
 mod noderef_fn;
-pub(crate) mod rank;
 mod stringdelim;
 mod tree;
 pub mod tree_as;
@@ -11,7 +11,6 @@ pub mod tree_as;
 mod tests;
 pub mod tsv;
 
-pub use node::Node;
 pub use noderef::NodeRef;
 pub use stringdelim::StringDelim;
-pub use tree::{ArchivedTree, Tree, TreeFn};
+pub use tree::{ArchivedTree, NodeList, OwnedTree, Tree};

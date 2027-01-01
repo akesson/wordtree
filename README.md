@@ -26,8 +26,8 @@ about it:
 - **What's in the list?** Words are grouped into folders of ~100 (`path_of`), so a
   UI can offer a drill-down index for browsing, not just a search box.
 
-It also ships well: the whole structure — 638k English words in 21 MiB, 113k
-Swedish in 4.4 MiB — serialises with [`rkyv`](https://rkyv.org), and its on-disk
+It also ships well: the whole structure — 638k English words in 6 MiB, 113k
+Swedish in 1.3 MiB — serialises with [`rkyv`](https://rkyv.org), and its on-disk
 form *is* its in-memory form. Loading is an mmap; there is nothing to parse or
 rebuild, which matters on phones and other memory-tight, cold-start-sensitive
 targets.
@@ -40,7 +40,7 @@ wordtree on its own axis; wordtree's case is all three jobs from one file.
 ## Usage
 
 ```rust
-use wordtree::{Builder, Caps, SuggestionOptions, TreeFn};
+use wordtree::{Builder, Caps, SuggestionOptions};
 
 // Build a tree from (word, percentile, expr_index) entries.
 let mut builder = Builder::new();
@@ -48,10 +48,15 @@ builder.add_word("apple", 99, 1);
 builder.add_word("apply", 80, 2);
 builder.add_word("apricot", 50, 3);
 builder.organize_into_folders(100); // ~100 words per browsable folder
-let tree = builder.to_tree();
+// The words get new numbers, and `added[number]` is the expr_index from above.
+let (tree, added) = builder.to_owned_tree();
 
 // Exact word -> expression-index lookup.
-assert_eq!(tree.index_of("apple"), Some(1));
+let apple = tree.index_of("apple").unwrap();
+assert_eq!(added[apple as usize], 1);
+
+// The tree also has the texts, so they don't have to be stored elsewhere.
+assert_eq!(tree.word(apple).as_deref(), Some("apple"));
 
 // Browsable folder path for a word.
 let _path = tree.path_of("apricot");
@@ -59,9 +64,9 @@ let _path = tree.path_of("apricot");
 // Typo-tolerant autocomplete for a (mis)typed query; the closure filters
 // which expression indices are acceptable candidates. "aple" is a deletion typo
 // of "apple"; length-changing edits (indels) within edit distance 1 are
-// corrected, so "apple" (expr_index 1) is among the suggestions.
+// corrected, so "apple" is among the suggestions.
 let suggestions = tree.suggestions("aple", |_expr_index| true);
-assert!(suggestions.iter().any(|s| s.expr_index == 1));
+assert!(suggestions.iter().any(|s| s.expr_index == apple));
 
 // Need only one half? `completions()` is autocomplete only (no edit-distance walk,
 // much cheaper); `corrections()` is spelling correction only (no prefix completion).
@@ -78,11 +83,12 @@ let _all = tree.corrections_with("aple", |_| true, Caps::uniform(64));
 // also finds the words that differ in that, or in the kind of apostrophe.
 let options = SuggestionOptions { similar: true, ..Default::default() };
 let similar = tree.suggestions_with("Áppl", |_| true, options);
-assert!(similar.iter().any(|s| s.expr_index == 1));
+assert!(similar.iter().any(|s| s.expr_index == apple));
 ```
 
-`to_tree()` returns a `Tree` that implements `TreeFn`. After `rkyv`-serialising it, the
-same query methods are available zero-copy on `ArchivedTree`. The per-query suggestion
+`to_tree()` returns a `Tree` to store in a file with `rkyv`, on its own or as a part of other
+data. `rkyv::access` gives an `ArchivedTree` that reads directly from the mapped file, with
+the same methods. The per-query suggestion
 budget is configurable via `Caps` — see [`comparisons/REPORT.md`](comparisons/REPORT.md)
 §1 for the recall trade-off behind the default.
 
@@ -113,10 +119,9 @@ The bundled benchmark and test word lists are derived from PanLex and Wiktionary
 
 # Word Tree
 
-A custom trie that stores words as a tree of chars, size-optimised into a flat
-array of fixed-width nodes. Each node is followed by all its siblings, so the
-tree is laid out width-first. Some nodes are marked as folders such that, where
-possible, at most ~100 words land in each folder.
+A custom trie that stores words as a tree of chars, in about 2.7 bytes per char. Each node is
+followed by all its siblings, so the tree is laid out width-first. Some nodes are marked as
+folders such that, where possible, at most ~100 words land in each folder.
 
 ## Uses
 
@@ -124,47 +129,48 @@ The three jobs above map onto the structure: folder-marked nodes drive the brows
 index, the char-path to a node yields its expression index, and a frequency-ranked walk
 produces typo-tolerant autocomplete.
 
-The design targets alphabetic scripts (tens of distinct characters per language);
-logographic scripts (thousands of distinct characters) are out of scope.
+The design targets alphabetic scripts (tens of distinct characters per language).
+Logographic scripts work, but suggestions are slow, since the walk visits every first letter:
+5 ms for Chinese with its 29,000, against 0.07 ms for English.
 
 ## Node layout
 
-Each node is a fixed 8-byte (64-bit) record, so a tree read from disk needs no
-type-casting or transformation (zero-copy mmap):
+The nodes are in the order of their depth, and siblings are next to each other. For example,
+the words `at`, `an`, `be` and `bee`:
 
-| field                | bits   | comment                                                              |
-| -------------------- | ------ | -------------------------------------------------------------------- |
-| first_child_pos      | 24     | relative position of the first child                                 |
-| node_char            | 24     | UTF-32 codepoint (low 3 bytes used)                                  |
-| is_folder            | 1      |                                                                      |
-| is_last_sibling      | 1      |                                                                      |
-| max_child_percentile | 10     | max percentile in the subtree — drives the pruning walk (below)      |
-| (spare)              | 4      |                                                                      |
-| **TOT**              | **64** | = 8 bytes                                                            |
+| position        | 0   | 1   | 2   | 3   | 4   | 5   |
+| --------------- | --- | --- | --- | --- | --- | --- |
+| letter          | a   | b   | n   | t   | e   | e   |
+| last sibling    |     | 1   |     | 1   | 1   | 1   |
+| has children    | 1   | 1   |     |     | 1   |     |
+| is a word       |     |     | 1   | 1   | 1   | 1   |
+| number of word  |     |     | 0   | 1   | 2   | 3   |
 
-`max_child_percentile` powers the [pruning-radix-trie](https://towardsdatascience.com/the-pruning-radix-trie-a-radix-trie-on-steroids-412807f77abc)
-walk: a subtree whose best percentile can't beat the current top-k is skipped. It stays
-inline because it is read on *every* node during the walk.
+`b` is the second node that has children, so they start after the second last sibling, at
+position 4. The word `be` is the third node that is a word, so its number is 2. That's why
+neither positions nor numbers are stored, and the other way around gives the text of a word
+from its number.
 
-### Per-word side tables
+| data                                       | size                                            |
+| ------------------------------------------ | ----------------------------------------------- |
+| letter                                     | 1 byte per node, 2 for those that aren't common |
+| last sibling, has children, word, folder   | 1 bit per node each, and 1/7 for counting them  |
+| highest percentile of the words below      | 1 byte per node that has children               |
+| percentile                                 | 1 byte per word                                 |
 
-A word's own `percentile` (frequency, 0–1000) and 24-bit `expr_index` only exist on
-nodes that terminate a word — about a quarter of all nodes — so storing them inline
-would waste 5 bytes on every internal node. Instead they live in three side arrays,
-also part of the zero-copy mmap:
+- The [bits](src/trie/bits.rs) have a count for each 448 of them, and the
+  [letters](src/trie/letters.rs) for each 64. So finding the children takes the same time
+  anywhere in the tree.
+- There are at most 256 [levels](src/trie/levels.rs) of percentiles. If there are more
+  different percentiles, those of common words are kept apart, and similar ones of rarer words
+  become the same. So words with almost the same percentile can change places.
 
-| table        | size                          | role                                                      |
-| ------------ | ----------------------------- | --------------------------------------------------------- |
-| `word_bits`  | 1 bit / node                  | marks which nodes are words                                |
-| `rank_index` | 1× u32 / 64-bit word          | cumulative word count — answers `rank(node) → slot` in O(1)|
-| `values`     | 5 bytes / **word** (u16 + u24)| the `(percentile, expr_index)` pair for each word         |
+The highest percentile of the words below powers the
+[pruning-radix-trie](https://towardsdatascience.com/the-pruning-radix-trie-a-radix-trie-on-steroids-412807f77abc)
+walk: a subtree whose best percentile can't beat the current top-k is skipped.
 
-A word node at position `i` finds its value at `values[rank(i)]` — the number of word
-nodes before it. The bit probe is on the hot browse/descent path; the rank query only
-fires when a per-word value is actually consumed (an exact `index_of`, or a kept
-suggestion). Storing the pair inline would need 12-byte nodes (~26.5 MiB for English);
-the 8-byte nodes plus side tables come to ~21.1 MiB, ~20% smaller with no loss of
-function — see [`comparisons/REPORT.md`](comparisons/REPORT.md) §2.
+English takes 6.0 MiB, and 3.3 MB when compressed with zstd. Before, with 8 bytes per node and
+5 per word, it was 21.1 MiB, and suggestions were about 15% faster.
 
 ## Edit distance
 

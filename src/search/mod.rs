@@ -8,7 +8,6 @@ mod suggestion;
 mod tests;
 
 use std::collections::HashSet;
-use std::ops::Deref;
 
 use super::NodeRef;
 use ledger::{KeepDecision, SearchDecision};
@@ -35,9 +34,9 @@ pub trait Ledger: Default {
         keep: KeepDecision,
         search: Option<SearchDecision>,
     );
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        node: &NodeRef<'_, V>,
+        node: &NodeRef<'_>,
         path: &str,
         keep: KeepDecision,
         search: SearchDecision,
@@ -59,9 +58,9 @@ impl Ledger for NoLedger {
         _search: Option<SearchDecision>,
     ) {
     }
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        _node: &NodeRef<'_, V>,
+        _node: &NodeRef<'_>,
         _path: &str,
         _keep: KeepDecision,
         _search: SearchDecision,
@@ -87,9 +86,9 @@ impl Ledger for StateLedger {
         self.0
             .push(LedgerLine::dist(word, query, dist, min, keep, search));
     }
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        node: &NodeRef<'_, V>,
+        node: &NodeRef<'_>,
         path: &str,
         keep: KeepDecision,
         search: SearchDecision,
@@ -192,11 +191,11 @@ fn finish(mut suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
     suggestions
 }
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+impl<'a> NodeRef<'a> {
     /// Resolve the exact match for `chars`: the matched node (if any) and the seed
     /// suggestion list — a single `Matching` when the query is itself a
     /// word, otherwise empty. Shared by all three searchers.
-    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a, V>>, Vec<Suggestion>) {
+    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a>>, Vec<Suggestion>) {
         let found = self.find(chars);
         let suggestions = match found.as_ref().and_then(|f| f.word_value()) {
             Some((percentile, expr_index)) => vec![Suggestion::matching(percentile, expr_index)],
@@ -408,11 +407,11 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     }
 
     /// `None` for an empty text, as no node stands for it: this one is already the first letter.
-    pub fn find(&self, chars: &[char]) -> Option<NodeRef<'a, V>> {
+    pub fn find(&self, chars: &[char]) -> Option<NodeRef<'a>> {
         if chars.is_empty() {
             return None;
         }
-        let mut cursor = self.clone();
+        let mut cursor = *self;
         let mut to_find = chars.len();
 
         for (i, chr) in chars.iter().enumerate() {

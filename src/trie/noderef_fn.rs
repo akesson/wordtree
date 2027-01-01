@@ -1,10 +1,8 @@
-use std::ops::Deref;
-
 use super::{NodeRef, StringDelim};
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+impl<'a> NodeRef<'a> {
     pub fn content_of_children(&mut self, prefix: &str) -> Vec<String> {
-        let mut to_search: Vec<(NodeRef<'a, V>, String)> = Vec::new();
+        let mut to_search: Vec<(NodeRef<'a>, String)> = Vec::new();
         let mut found: Vec<String> = Vec::new();
 
         loop {

@@ -1,11 +1,11 @@
 use super::dft_post::DftPost;
 use super::{NodeData, TreeExt};
-use crate::Tree as WordTree;
-use crate::trie::{Node, rank};
+use crate::trie::NodeList;
+use crate::{OwnedTree, Tree as WordTree};
 use ego_tree::{NodeId, NodeRef, Tree};
 use nonmax::NonMaxU32;
 use std::cmp::Reverse;
-use std::collections::VecDeque;
+use std::{collections::VecDeque, iter};
 use unicode_normalization::UnicodeNormalization;
 
 pub struct Builder {
@@ -95,62 +95,43 @@ impl Builder {
         sum.word_count
     }
 
-    pub fn to_tree(self) -> WordTree {
-        let root = self.tree.root();
-        let capacity = root.value().node_count as usize;
-        let mut arr: Vec<Node> = Vec::with_capacity(capacity);
-        // The sparse per-word side tables, filled in node-position order so the
-        // k-th word node lands at `values` slot k (see `crate::trie::rank`).
-        let mut word_bits = vec![0u8; rank::word_bits_bytes(capacity)];
-        let mut values: Vec<u8> = Vec::new();
-        // a fifo with a child vec and an index to where the start pos should be written
-        let mut to_process: VecDeque<(NodeRef<NodeData>, usize)> = VecDeque::new();
-        to_process.push_back((root.first_child().unwrap(), NO_WRITE));
-        while let Some((mut node, start_idx)) = to_process.pop_front() {
-            // the start of this child array written to the parent nodes
-            if start_idx != NO_WRITE {
-                let pos = arr.len();
-                arr[start_idx].set_first_child_node_pos((pos) as u32);
-            }
-            // how many children
-            loop {
-                if let Some(first_child) = node.first_child() {
-                    to_process.push_back((first_child, arr.len()));
-                }
+    /// The tree, and for each of its words the `expr_index` that it was added with. The words are numbered in the order of
+    /// the tree, so that it doesn't have to store other numbers.
+    ///
+    /// Of words that are the same, such as composed and decomposed ones, only the better one is there. The others can be
+    /// found by their text.
+    pub fn to_tree(self) -> (WordTree, Vec<u32>) {
+        let mut nodes = NodeList::default();
+        let mut added = Vec::new();
+        // the first ones of siblings
+        let mut to_process: VecDeque<NodeRef<NodeData>> =
+            self.tree.root().first_child().into_iter().collect();
+        while let Some(first) = to_process.pop_front() {
+            for node in iter::successors(Some(first), |node| node.next_sibling()) {
                 let data = node.value();
-                let pos = arr.len();
-                if let Some(expr_index) = data.expr_index {
-                    rank::set_bit(&mut word_bits, pos);
-                    rank::push_value(&mut values, data.percentile, expr_index.get());
-                }
-                arr.push(Node::from_data(data, node.next_sibling().is_none()));
-
-                if let Some(next) = node.next_sibling() {
-                    node = next;
-                } else {
-                    break;
-                }
+                let first_child = node.first_child();
+                nodes.letters.push(data.node_char);
+                nodes.is_last_sibling.push(node.next_sibling().is_none());
+                nodes.is_folder.push(data.is_folder);
+                nodes
+                    .percentiles
+                    .push(data.expr_index.map(|_| data.percentile));
+                nodes
+                    .highest_below
+                    .push(first_child.map(|_| data.max_child_percentile));
+                added.extend(data.expr_index.map(|index| index.get()));
+                to_process.extend(first_child);
             }
         }
-        let n = arr.len();
-        let mut vec: Vec<u8> = arr.into_iter().flat_map(|v| v.into_inner()).collect();
-        vec.shrink_to_fit();
-        word_bits.truncate(rank::word_bits_bytes(n));
-        word_bits.shrink_to_fit();
-        values.shrink_to_fit();
-        // Tight side tables keep the built tree's footprint == its serialized
-        // (mmappable) form.
-        let rank_index = rank::build_index(&word_bits, n);
-        WordTree {
-            vec,
-            word_bits,
-            rank_index,
-            values,
-        }
+        (nodes.into(), added)
+    }
+
+    /// Like [`Self::to_tree`], for using the tree without a file
+    pub fn to_owned_tree(self) -> (OwnedTree, Vec<u32>) {
+        let (tree, added) = self.to_tree();
+        (tree.to_owned(), added)
     }
 }
-
-const NO_WRITE: usize = usize::MAX;
 
 #[derive(Default)]
 struct Counts {

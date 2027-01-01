@@ -5,11 +5,10 @@
 //! typo-tolerant completion via the distance walk's altpaths.
 
 use super::{SV_TREE, SuggestionType, decode, tree_of};
-use crate::Tree;
-use crate::trie::TreeFn;
+use crate::test_tree::TestTree;
 
 /// Every completion for `q` as `(kind, word, percentile)`.
-fn completions_of(tree: &Tree, q: &str) -> Vec<(SuggestionType, String, u16)> {
+fn completions_of(tree: &TestTree, q: &str) -> Vec<(SuggestionType, String, u16)> {
     decode(tree, tree.completions(q, |_| true))
 }
 

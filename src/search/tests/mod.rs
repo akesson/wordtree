@@ -1,17 +1,16 @@
 use super::NoLedger;
-use crate::trie::TreeFn;
-use crate::{Tree, search::StateLedger, tree_as::TreeEntry, trie::tsv::Entry};
+use crate::{Tree, search::StateLedger, test_tree::TestTree, tree_as::TreeEntry, trie::tsv::Entry};
 use insta::*;
 use lazy_static::lazy_static;
 use std::collections::HashMap;
 
 lazy_static! {
-    static ref SV: (Tree, HashMap<u32, TreeEntry>) = {
-        let tree = Tree::read_tsv("src/search/tests/sv_a.tsv").unwrap();
+    static ref SV: (TestTree, HashMap<u32, TreeEntry>) = {
+        let tree = TestTree::from(Tree::read_tsv("src/search/tests/sv_a.tsv").unwrap());
         let lookup = tree.as_lookup();
         (tree, lookup)
     };
-    static ref SV_TREE: &'static Tree = &SV.0;
+    static ref SV_TREE: &'static TestTree = &SV.0;
 }
 
 mod complete;
@@ -25,11 +24,11 @@ mod walk;
 use super::suggestion::SuggestionType;
 
 /// Build a small tree from `(word, percentile, expr_index)` triples.
-fn tree_of(words: &[(&str, u16, u32)]) -> Tree {
+fn tree_of(words: &[(&str, u16, u32)]) -> TestTree {
     let mut b = crate::Builder::new();
     b.add_words(words.to_vec());
     b.organize_into_folders(100);
-    b.to_tree()
+    b.to_owned_tree().into()
 }
 
 /// Every first-character substitution of `word` (a–z except the original first
@@ -47,7 +46,7 @@ fn first_char_neighbours(word: &str) -> Vec<(String, u16, u32)> {
 }
 
 /// The suggestions as `(kind, word, percentile)`.
-fn decode(tree: &Tree, found: Vec<crate::Suggestion>) -> Vec<(SuggestionType, String, u16)> {
+fn decode(tree: &TestTree, found: Vec<crate::Suggestion>) -> Vec<(SuggestionType, String, u16)> {
     let lookup = tree.as_lookup();
     let word = |s: &crate::Suggestion| lookup[&s.expr_index].path.clone();
     found
@@ -57,13 +56,13 @@ fn decode(tree: &Tree, found: Vec<crate::Suggestion>) -> Vec<(SuggestionType, St
 }
 
 /// Every suggestion for `q` as `(kind, word, percentile)`.
-fn suggestions_of(tree: &Tree, q: &str) -> Vec<(SuggestionType, String, u16)> {
+fn suggestions_of(tree: &TestTree, q: &str) -> Vec<(SuggestionType, String, u16)> {
     decode(tree, tree.suggestions(q, |_| true))
 }
 
 /// Words returned as a correction — `Matching` (exact) or `Spelling` (within
 /// edit distance). This is the set the suggestion-quality metric scores.
-fn corrections(tree: &Tree, q: &str) -> Vec<String> {
+fn corrections(tree: &TestTree, q: &str) -> Vec<String> {
     suggestions_of(tree, q)
         .into_iter()
         .filter(|(k, _, _)| matches!(k, SuggestionType::Matching | SuggestionType::Spelling))
@@ -72,7 +71,7 @@ fn corrections(tree: &Tree, q: &str) -> Vec<String> {
 }
 
 /// Number of `Spelling` corrections returned for `q`.
-fn spelling_count(tree: &Tree, q: &str) -> usize {
+fn spelling_count(tree: &TestTree, q: &str) -> usize {
     suggestions_of(tree, q)
         .into_iter()
         .filter(|(k, _, _)| matches!(k, SuggestionType::Spelling))
@@ -93,7 +92,7 @@ fn sv_path_alla() {
 
 #[test]
 fn sv_a_tree() {
-    assert_snapshot!(SV.0);
+    assert_snapshot!(**SV.0);
 }
 
 #[test]
@@ -137,11 +136,13 @@ fn sv_afrikan() {
     assert_eq!(SV_TREE.index_of("afrikan"), Some(2801));
 }
 
-fn suggestions(lang: &(Tree, HashMap<u32, TreeEntry>), search: &str) -> String {
+fn suggestions(lang: &(TestTree, HashMap<u32, TreeEntry>), search: &str) -> String {
     let (arr, lookup) = lang;
     let mut ledger = NoLedger::default();
-    arr.root()
-        .suggestions_with_ledger(search, |_| true, crate::Caps::default(), &mut ledger)
+    let found =
+        arr.root()
+            .suggestions_with_ledger(search, |_| true, crate::Caps::default(), &mut ledger);
+    arr.with_added(found)
         .iter()
         .map(|s| format!("{}    {}", s, lookup[&s.expr_index].path,))
         .collect::<Vec<String>>()
@@ -150,7 +151,7 @@ fn suggestions(lang: &(Tree, HashMap<u32, TreeEntry>), search: &str) -> String {
 
 #[test]
 fn test_pla() {
-    let tree = Tree::from_tsv(&[
+    let tree = TestTree::from_tsv(&[
         Entry::new("plan".to_string(), 152, 1),
         Entry::new("plat".to_string(), 324, 2),
         Entry::new("plate".to_string(), 406, 3),
@@ -251,7 +252,6 @@ fn no_duplicate_expr_index() {
 
 #[test]
 fn is_candidate_filter_excludes_words() {
-    use crate::trie::TreeFn;
     let tree = tree_of(&[("alla", 900, 1), ("alga", 800, 2)]);
     // "alxa" is distance 1 from both alla and alga (middle-char substitution).
     let all: Vec<u32> = tree
@@ -303,7 +303,6 @@ fn suggestion_kinds_match_scenario() {
 
 #[test]
 fn altpath_autocompletes_from_corrected_stem() {
-    use crate::trie::TreeFn;
     assert!(
         SV_TREE.index_of("blla").is_none(),
         "precondition: blla is a typo"

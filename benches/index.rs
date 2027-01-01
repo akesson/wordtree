@@ -3,7 +3,6 @@ mod data;
 use criterion::{Criterion, criterion_group, criterion_main};
 use data::load;
 use std::hint::black_box;
-use wordtree::TreeFn;
 
 pub fn sv_word2index(c: &mut Criterion) {
     let index = load("benches/data/sv.tsv.zst");

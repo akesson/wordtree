@@ -1,7 +1,6 @@
 use std::fs::File;
 use std::io;
-use wordtree::Tree;
-use wordtree::TsvEntry;
+use wordtree::{OwnedTree, Tree, TsvEntry};
 
 pub fn read_csv(file: &str) -> std::io::Result<Vec<TsvEntry>> {
     let mut f = File::open(file)?;
@@ -23,7 +22,7 @@ pub fn read_csv(file: &str) -> std::io::Result<Vec<TsvEntry>> {
 }
 
 #[allow(dead_code)]
-pub fn load(file: &str) -> Tree {
+pub fn load(file: &str) -> OwnedTree {
     let csv = read_csv(file).unwrap();
-    Tree::from_tsv(&csv)
+    Tree::from_tsv(&csv).0
 }

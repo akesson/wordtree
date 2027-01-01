@@ -1,99 +1,44 @@
-use std::ops::Deref;
+use super::ArchivedTree;
+use std::cmp::Ordering;
 
-use super::Node;
-use super::data::Info;
-use super::rank;
-
-// see node.rs for the node-byte codec tests
-
-#[derive(Debug)]
-pub struct NodeRef<'a, V: Deref<Target = [u8]>> {
-    vec: &'a V,
-    // The side tables (see `super::rank`): `word_bits` marks which nodes are
-    // words, `rank_index` answers rank(node) -> slot, `values` holds the per-word
-    // (percentile, expr_index). All carried by reference so they propagate
-    // through `clone`/`children` without copying.
-    word_bits: &'a V,
-    rank_index: &'a V,
-    values: &'a V,
-    // this is the byte position
-    // the node stores the node position (byte_pos = node_pos * BYTES_PER_NODE)
-    byte_pos: usize,
+/// A letter of a word. The next ones are its children, and the alternatives to it are its siblings.
+#[derive(Clone, Copy)]
+pub struct NodeRef<'a> {
+    tree: &'a ArchivedTree,
+    pos: usize,
 }
 
-impl<V: Deref<Target = [u8]>> Clone for NodeRef<'_, V> {
-    fn clone(&self) -> Self {
-        Self {
-            vec: self.vec,
-            word_bits: self.word_bits,
-            rank_index: self.rank_index,
-            values: self.values,
-            byte_pos: self.byte_pos,
-        }
-    }
-}
-
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
-    pub fn new(
-        vec: &'a V,
-        word_bits: &'a V,
-        rank_index: &'a V,
-        values: &'a V,
-        node_pos: usize,
-    ) -> Self {
-        Self {
-            vec,
-            word_bits,
-            rank_index,
-            values,
-            byte_pos: node_pos * Node::BYTES_PER_NODE,
-        }
+impl<'a> NodeRef<'a> {
+    pub(super) fn new(tree: &'a ArchivedTree, pos: usize) -> Self {
+        Self { tree, pos }
     }
 
+    /// In the order of the tree: first all first letters, then all second ones, and so on.
     #[inline]
-    pub fn first_child_node_pos(&self) -> u32 {
-        u32::from_le_bytes([
-            self.vec[self.byte_pos],
-            self.vec[self.byte_pos + 1],
-            self.vec[self.byte_pos + 2],
-            0,
-        ])
+    pub fn pos(&self) -> usize {
+        self.pos
     }
 
     #[inline]
     pub fn char(&self) -> char {
-        let val = u32::from_le_bytes([
-            self.vec[self.byte_pos + 3],
-            self.vec[self.byte_pos + 4],
-            self.vec[self.byte_pos + 5],
-            0,
-        ]);
-        unsafe { char::from_u32_unchecked(val) }
+        self.tree.char(self.pos)
     }
 
-    #[inline]
-    fn info(&self) -> Info {
-        Info::from_raw(self.vec[self.byte_pos + 6], self.vec[self.byte_pos + 7])
-    }
-
-    /// `true` if this node terminates a word. A single bit probe — no rank query.
+    /// `true` if this node terminates a word, which is faster than [`Self::word_value`].
     #[inline]
     pub fn is_word(&self) -> bool {
-        rank::get_bit(self.word_bits, self.pos())
+        self.tree.is_word.get(self.pos)
     }
 
     /// The `(percentile, expr_index)` of this node's word, or `None` for a
-    /// non-word node. Resolving the value costs one rank query, so callers on the
-    /// hot path should gate this behind cheaper checks (`is_word`, the edit
+    /// non-word node. Callers on the hot path should gate this behind cheaper checks (`is_word`, the edit
     /// distance) and call it once.
     #[inline]
     pub fn word_value(&self) -> Option<(u16, u32)> {
-        let i = self.pos();
-        if !rank::get_bit(self.word_bits, i) {
-            return None;
-        }
-        let slot = rank::rank(self.word_bits, self.rank_index, i);
-        Some(rank::read_value(self.values, slot))
+        self.is_word().then(|| {
+            let number = self.tree.is_word.count_before(self.pos) as u32;
+            (self.tree.percentile(number), number)
+        })
     }
 
     #[inline]
@@ -108,56 +53,43 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
 
     #[inline]
     pub fn is_folder(&self) -> bool {
-        self.info().is_folder()
+        self.tree.is_folder.get(self.pos)
     }
 
+    /// The highest percentile of the words below this node, or 0 if there are none
     #[inline]
     pub fn max_child_percentile(&self) -> u16 {
-        self.info().max_child_percentile()
+        match self.has_children() {
+            true => self.tree.max_child_percentile(self.pos),
+            false => 0,
+        }
     }
 
     #[inline]
     pub fn is_last_sibling(&self) -> bool {
-        self.info().is_last_sibling()
-    }
-
-    #[inline]
-    pub(crate) fn first_child_byte_pos(&self) -> usize {
-        self.first_child_node_pos() as usize * Node::BYTES_PER_NODE
+        self.tree.is_last_sibling(self.pos)
     }
 
     #[inline]
     pub fn has_children(&self) -> bool {
-        self.first_child_node_pos() != 0
+        self.tree.has_children.get(self.pos)
     }
 
     /// returns true if moved to next sibling,
     /// otherwise false without moving
     #[inline]
     pub fn move_to_next_sibling(&mut self) -> bool {
-        if self.is_last_sibling() {
-            false
-        } else {
-            self.byte_pos += Node::BYTES_PER_NODE;
-            true
-        }
+        let has_next = !self.is_last_sibling();
+        self.pos += usize::from(has_next);
+        has_next
     }
 
     /// If has children, then return a new NodeRef pointing
     /// to the first child, otherwise returns None
     #[inline]
-    pub fn children(&self) -> Option<NodeRef<'a, V>> {
-        if self.has_children() {
-            Some(NodeRef {
-                vec: self.vec,
-                word_bits: self.word_bits,
-                rank_index: self.rank_index,
-                values: self.values,
-                byte_pos: self.first_child_byte_pos(),
-            })
-        } else {
-            None
-        }
+    pub fn children(&self) -> Option<NodeRef<'a>> {
+        let pos = self.tree.first_child(self.pos)?;
+        Some(Self { pos, ..*self })
     }
 
     /// If node has children, then moves to first child
@@ -165,34 +97,44 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     /// returns false
     #[inline]
     pub fn move_to_first_child(&mut self) -> bool {
-        if self.has_children() {
-            self.byte_pos = self.first_child_byte_pos();
-            true
-        } else {
-            false
+        match self.children() {
+            Some(first) => {
+                *self = first;
+                true
+            }
+            None => false,
         }
     }
 
-    /// Moves to the first sibling matching char and returns true
-    /// if found, otherwise moves to last sibling and returns false
+    /// Moves to the sibling with this letter, which can be this node or one after it, and returns
+    /// true if found. Otherwise doesn't move and returns false.
     #[inline]
     pub fn move_to_sibling_matching(&mut self, chr: char) -> bool {
-        loop {
-            if self.char() == chr {
-                return true;
-            }
-            if !self.move_to_next_sibling() {
-                return false;
+        // they are sorted, and the first letters of Chinese words are 29,000 siblings
+        let mut end = self.tree.last_sibling(self.pos) + 1;
+        let mut pos = self.pos;
+        while pos < end {
+            let middle = pos.midpoint(end);
+            match self.tree.char(middle).cmp(&chr) {
+                Ordering::Less => pos = middle + 1,
+                Ordering::Equal => {
+                    self.pos = middle;
+                    return true;
+                }
+                Ordering::Greater => end = middle,
             }
         }
-    }
-
-    pub fn pos(&self) -> usize {
-        self.byte_pos / Node::BYTES_PER_NODE
+        false
     }
 }
 
-impl<V: Deref<Target = [u8]>> std::fmt::Display for NodeRef<'_, V> {
+impl std::fmt::Debug for NodeRef<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} at {}", self.char(), self.pos)
+    }
+}
+
+impl std::fmt::Display for NodeRef<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.char())
     }

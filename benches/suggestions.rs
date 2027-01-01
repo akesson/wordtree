@@ -4,7 +4,6 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use data::load;
 use std::hint::black_box;
 use std::time::Duration;
-use wordtree::TreeFn;
 
 #[allow(unused_variables)]
 pub fn sv_text2suggestions(c: &mut Criterion) {

@@ -5,7 +5,7 @@
 //! target as an autocomplete Extension, not a Spelling).
 
 use super::{SV, sv_rows};
-use crate::{Caps, TreeFn};
+use crate::{Caps, test_tree::TestTree};
 
 #[derive(Clone, Copy)]
 enum Edit {
@@ -183,7 +183,7 @@ fn corrections_leave_room_for_completions() {
     assert_eq!((found.len(), completions.count()), (6, 3));
 }
 
-fn all_words(tree: &crate::Tree, q: &str) -> Vec<String> {
+fn all_words(tree: &TestTree, q: &str) -> Vec<String> {
     let found = super::suggestions_of(tree, q).into_iter();
     found.map(|(_, word, _)| word).collect()
 }

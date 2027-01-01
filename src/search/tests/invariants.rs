@@ -3,7 +3,6 @@
 //! for the soundness gate). These are fast and always-on.
 
 use super::{SV, SuggestionType, suggestions_of, sv_rows};
-use crate::trie::TreeFn;
 
 /// A deterministic, well-spread sample of fixture words.
 fn sample() -> Vec<(String, u16, u32)> {

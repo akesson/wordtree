@@ -9,7 +9,6 @@ use std::hint::black_box;
 
 use comparisons::*;
 use criterion::{Criterion, criterion_group, criterion_main};
-use wordtree::TreeFn;
 
 const QUERIES: [(&str, &str, &str); 2] = [
     // (lang, short word, long word) — same strings as benches/index.rs

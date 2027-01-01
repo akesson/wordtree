@@ -62,7 +62,6 @@ fn sample_words(n: usize) -> Vec<(String, u16)> {
 /// Engine corrections (Matching/Spelling) for `q`, as `(word, percentile)`,
 /// decoded through the prebuilt fixture lookup (no per-call rebuild).
 fn engine_corrections(q: &str) -> Vec<(String, u16)> {
-    use crate::trie::TreeFn;
     let lookup = &SV.1;
     SV.0.suggestions(q, |_| true)
         .into_iter()

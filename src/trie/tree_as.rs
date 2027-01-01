@@ -1,5 +1,5 @@
-use super::{NodeRef, Tree, TreeFn};
-use std::{collections::HashMap, ops::Deref};
+use super::{ArchivedTree, NodeRef};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct TreeEntry {
@@ -10,7 +10,7 @@ pub struct TreeEntry {
     pub max_child_percentile: u16,
 }
 
-impl Tree {
+impl ArchivedTree {
     pub fn as_lookup(&self) -> HashMap<u32, TreeEntry> {
         HashMap::from_iter(
             self.as_list(usize::MAX, |_, _| true)
@@ -21,7 +21,7 @@ impl Tree {
 
     pub fn as_list<F>(&self, max: usize, filter: F) -> Vec<TreeEntry>
     where
-        F: Fn(&NodeRef<Vec<u8>>, &str) -> bool,
+        F: Fn(&NodeRef, &str) -> bool,
     {
         let mut found = Vec::new();
         self.root().rec_list("", max, &mut found, &filter);
@@ -29,10 +29,10 @@ impl Tree {
     }
 }
 
-impl<V: Deref<Target = [u8]>> NodeRef<'_, V> {
+impl NodeRef<'_> {
     fn rec_list<F>(mut self, path: &str, max: usize, found: &mut Vec<TreeEntry>, filter: &F)
     where
-        F: Fn(&NodeRef<V>, &str) -> bool,
+        F: Fn(&NodeRef, &str) -> bool,
     {
         loop {
             let path = format!("{}{}", path, &self.char());

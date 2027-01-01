@@ -14,13 +14,13 @@
 use std::fs::File;
 use std::io;
 
-use wordtree::{NodeRef, Tree, TreeFn, TsvEntry};
+use wordtree::{NodeRef, OwnedTree, Tree, TsvEntry};
 
 /// Child-count histogram buckets: index `i` counts nodes with exactly `i`
 /// children, except the last bucket which is "this many or more".
 const CHILD_BUCKETS: usize = 40;
-/// Source-count histogram buckets of width 10 (`0-9`, `10-19`, …). The field is
-/// capped at 1000 (see `src/trie/data.rs`), so 101 buckets cover every value.
+/// Source-count histogram buckets of width 10 (`0-9`, `10-19`, …). A percentile is
+/// at most 1000, so 101 buckets cover every value.
 const SOURCE_BUCKETS: usize = 101;
 
 #[derive(Default)]
@@ -46,7 +46,7 @@ impl Stats {
     }
 }
 
-fn load(path: &str) -> io::Result<Tree> {
+fn load(path: &str) -> io::Result<OwnedTree> {
     let mut f = File::open(path)?;
     let dec = zstd::Decoder::new(&mut f)?;
     let mut rdr = csv::ReaderBuilder::new()
@@ -60,11 +60,11 @@ fn load(path: &str) -> io::Result<Tree> {
         let record: TsvEntry = result?;
         entries.push(record);
     }
-    Ok(Tree::from_tsv(&entries))
+    Ok(Tree::from_tsv(&entries).0)
 }
 
 /// Number of nodes in a sibling chain (its parent's child count).
-fn chain_len(mut node: NodeRef<'_, Vec<u8>>) -> usize {
+fn chain_len(mut node: NodeRef<'_>) -> usize {
     let mut n = 1;
     while node.move_to_next_sibling() {
         n += 1;
@@ -75,14 +75,14 @@ fn chain_len(mut node: NodeRef<'_, Vec<u8>>) -> usize {
 /// Walk every node, depth-first via an explicit stack (the trie can be ~200
 /// levels deep, so native recursion is avoided). Each stack entry is the first
 /// node of a sibling chain plus its depth.
-fn walk(root: NodeRef<'_, Vec<u8>>, stats: &mut Stats) {
+fn walk(root: NodeRef<'_>, stats: &mut Stats) {
     let mut stack = vec![(root, 1usize)];
     while let Some((start, depth)) = stack.pop() {
         stats.max_depth = stats.max_depth.max(depth);
         let mut node = start;
         loop {
             stats.total_nodes += 1;
-            if node.expr_index().is_some() {
+            if node.is_word() {
                 stats.total_exprs += 1;
             }
 
@@ -93,9 +93,9 @@ fn walk(root: NodeRef<'_, Vec<u8>>, stats: &mut Stats) {
 
             let children = match node.children() {
                 Some(first_child) => {
-                    let rel = node.first_child_node_pos() as usize - node.pos();
+                    let rel = first_child.pos() - node.pos();
                     stats.max_rel_child_pos = stats.max_rel_child_pos.max(rel);
-                    let count = chain_len(first_child.clone());
+                    let count = chain_len(first_child);
                     stack.push((first_child, depth + 1));
                     count
                 }
