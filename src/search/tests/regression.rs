@@ -5,7 +5,7 @@
 //! target as an autocomplete Extension, not a Spelling).
 
 use super::{SV, sv_rows};
-use crate::{Caps, TreeFn};
+use crate::{Caps, test_tree::TestTree};
 
 #[derive(Clone, Copy)]
 enum Edit {
@@ -179,11 +179,11 @@ fn corrections_leave_room_for_completions() {
         found: 2,
     };
     let found = super::tree_of(&rows).suggestions_with("jalx", |_| true, caps);
-    let completions = found.iter().filter(|s| (6..9).contains(&s.expr_index));
+    let completions = found.iter().filter(|s| (6..9).contains(&s.number));
     assert_eq!((found.len(), completions.count()), (6, 3));
 }
 
-fn all_words(tree: &crate::Tree, q: &str) -> Vec<String> {
+fn all_words(tree: &TestTree, q: &str) -> Vec<String> {
     let found = super::suggestions_of(tree, q).into_iter();
     found.map(|(_, word, _)| word).collect()
 }
@@ -201,10 +201,10 @@ fn a_word_keeps_its_percentile_in_any_order() {
         let tree = super::tree_of(&order.map(|i: usize| words[i]));
         for (word, percentile, index) in words {
             let found = &tree.suggestions(word, |_| true)[0];
-            assert_eq!((found.percentile, found.expr_index), (percentile, index));
+            assert_eq!((found.percentile, found.number), (percentile, index));
         }
         let found = tree.suggestions("th", |_| true);
-        let found: Vec<u32> = found.iter().map(|s| s.expr_index).collect();
+        let found: Vec<u32> = found.iter().map(|s| s.number).collect();
         assert_eq!(found, [0, 1, 2], "{order:?}");
     }
 }

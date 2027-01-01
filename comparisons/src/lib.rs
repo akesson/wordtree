@@ -14,7 +14,7 @@ pub const LANGS: [&str; 2] = ["en", "sv"];
 /// One dictionary row: `word \t percentile \t expr_index` (TSV column order).
 ///
 /// `percentile` is wordtree's frequency signal (0..=1000, higher = more common);
-/// `expr_index` is the external id `index_of` resolves to.
+/// `expr_index` is the external id that the other engines resolve a word to. wordtree has its own numbers.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Row {
     pub word: String,
@@ -35,12 +35,11 @@ pub fn data_path(lang: &str) -> String {
 ///
 /// De-duplication keeps the *first* occurrence of each word, and the identical
 /// `rows` slice is fed to every engine — so a correctness gate can assert they
-/// all resolve a word to the same `expr_index`.
+/// all resolve a word to the same `expr_index`, or to the same text for wordtree.
 pub struct Dataset {
     pub lang: String,
     pub rows: Vec<Row>,
     by_word: HashMap<String, usize>,
-    by_expr: HashMap<u32, usize>,
 }
 
 impl Dataset {
@@ -58,16 +57,10 @@ impl Dataset {
             .enumerate()
             .map(|(i, r)| (r.word.clone(), i))
             .collect();
-        let by_expr = rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.expr_index, i))
-            .collect();
         Dataset {
             lang: lang.to_string(),
             rows,
             by_word,
-            by_expr,
         }
     }
 
@@ -80,9 +73,6 @@ impl Dataset {
 
     pub fn expr_of(&self, word: &str) -> Option<u32> {
         self.by_word.get(word).map(|&i| self.rows[i].expr_index)
-    }
-    pub fn word_of_expr(&self, expr: u32) -> Option<&str> {
-        self.by_expr.get(&expr).map(|&i| self.rows[i].word.as_str())
     }
     pub fn percentile_of(&self, word: &str) -> Option<u16> {
         self.by_word.get(word).map(|&i| self.rows[i].percentile)
@@ -116,13 +106,13 @@ pub fn read_rows(path: &str) -> Vec<Row> {
 
 /// wordtree — built exactly like its own benches (`Tree::from_tsv`): add each
 /// word, then `organize_into_folders(100)`.
-pub fn build_wordtree(rows: &[Row]) -> wordtree::Tree {
+pub fn build_wordtree(rows: &[Row]) -> wordtree::OwnedTree {
     let mut b = wordtree::Builder::new();
     for r in rows {
-        b.add_word(&r.word, r.percentile, r.expr_index);
+        b.add_word(&r.word, r.percentile);
     }
     b.organize_into_folders(100);
-    b.to_tree()
+    b.to_owned_tree().0
 }
 
 /// `fst::Map` (BurntSushi) — ordered byte-keyed map, value = `expr_index`.
@@ -235,34 +225,31 @@ pub fn build_pruning_trie(rows: &[Row]) -> pruning_radix_trie::PruningRadixTrie<
 // Latency benches call these same adapters.
 // ---------------------------------------------------------------------------
 
-/// wordtree suggestions, decoded back to words via `expr_index`. Includes all
+/// wordtree suggestions, decoded back to words. Includes all
 /// suggestion kinds (Matching/Spelling/Extension/AltExt) — its real API cost.
-pub fn wordtree_suggest_words(tree: &wordtree::Tree, ds: &Dataset, q: &str) -> Vec<String> {
-    use wordtree::TreeFn;
+pub fn wordtree_suggest_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.suggestions(q, |_| true)
         .into_iter()
-        .filter_map(|s| ds.word_of_expr(s.expr_index).map(|w| w.to_string()))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 
 /// wordtree prefix completions only (`completions()`), decoded to words. The
 /// completion-only path runs no fuzzy walk, so this is the fair counterpart to
 /// the pruning-radix-trie's top-k prefix lookup.
-pub fn wordtree_complete_words(tree: &wordtree::Tree, ds: &Dataset, q: &str) -> Vec<String> {
-    use wordtree::TreeFn;
+pub fn wordtree_complete_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.completions(q, |_| true)
         .into_iter()
-        .filter_map(|s| ds.word_of_expr(s.expr_index).map(|w| w.to_string()))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 
 /// wordtree fuzzy corrections only (`corrections()`), decoded to words — the
 /// spell-check path (Matching + Spelling) with no completion sweep.
-pub fn wordtree_correct_words(tree: &wordtree::Tree, ds: &Dataset, q: &str) -> Vec<String> {
-    use wordtree::TreeFn;
+pub fn wordtree_correct_words(tree: &wordtree::ArchivedTree, q: &str) -> Vec<String> {
     tree.corrections(q, |_| true)
         .into_iter()
-        .filter_map(|s| ds.word_of_expr(s.expr_index).map(|w| w.to_string()))
+        .filter_map(|s| tree.word(s.number))
         .collect()
 }
 

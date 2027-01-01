@@ -20,14 +20,14 @@ plat <-> pla, dist(1), min(1), keep: word kept, search: do search
 plate <-> pla, dist(2), min(2), keep: dist too big, search: min dist too big
 plu <-> pla, dist(1), min(1), keep: dist too big, search: do search
 pluc <-> pla, dist(2), min(2), keep: dist too big, search: min dist too big
-plai <-> i 0.0% (max 10.7%), keep: not a word, search: do search
+plai <-> i 0.0% (max 10.8%), keep: not a word, search: do search
 plan <-> n 15.2% (max 0.0%), keep: word kept, search: no children
-plas <-> s 0.0% (max 20.9%), keep: not a word, search: do search
-plat <-> t 32.4% (max 40.6%), keep: candidate discarded, search: do search
+plas <-> s 0.0% (max 21.2%), keep: not a word, search: do search
+plat <-> t 32.4% (max 40.8%), keep: candidate discarded, search: do search
 plain <-> n 10.7% (max 0.0%), keep: word kept, search: no children
-plast <-> t 0.0% (max 20.9%), keep: not a word, search: do search
+plast <-> t 0.0% (max 21.2%), keep: not a word, search: do search
 plate <-> e 40.6% (max 0.0%), keep: word kept, search: no children
-plaste <-> e 0.0% (max 20.9%), keep: not a word, search: do search
-plaster <-> r 0.0% (max 20.9%), keep: not a word, search: do search
-plastere <-> e 0.0% (max 20.9%), keep: not a word, search: do search
+plaste <-> e 0.0% (max 21.2%), keep: not a word, search: do search
+plaster <-> r 0.0% (max 21.2%), keep: not a word, search: do search
+plastere <-> e 0.0% (max 21.2%), keep: not a word, search: do search
 plastered <-> d 20.9% (max 0.0%), keep: word kept, search: no children

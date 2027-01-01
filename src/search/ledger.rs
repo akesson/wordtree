@@ -1,5 +1,3 @@
-use std::ops::Deref;
-
 use super::NodeRef;
 
 pub enum KeepDecision {
@@ -109,8 +107,8 @@ impl LedgerLine {
         }
     }
 
-    pub fn freq<V: Deref<Target = [u8]>>(
-        node: &NodeRef<'_, V>,
+    pub fn freq(
+        node: &NodeRef<'_>,
         path: &str,
         keep: KeepDecision,
         search: SearchDecision,

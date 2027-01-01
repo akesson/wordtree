@@ -1,10 +1,10 @@
 //! Correctness gate: before trusting any latency/size number, prove that every
-//! exact-lookup engine resolves a word to the *same* `expr_index`, and that the
+//! exact-lookup engine resolves a word to the *same* `expr_index`, or for
+//! wordtree, which has its own numbers, to the same text, and that the
 //! fuzzy oracle actually contains the words we typo'd. If this fails, the
 //! comparison is meaningless.
 
 use comparisons::*;
-use wordtree::TreeFn;
 
 #[test]
 fn exact_lookup_engines_agree() {
@@ -24,8 +24,8 @@ fn exact_lookup_engines_agree() {
         for r in ds.rows.iter().step_by(step) {
             let expect = r.expr_index;
             assert_eq!(
-                tree.index_of(&r.word),
-                Some(expect),
+                tree.index_of(&r.word).and_then(|i| tree.word(i)),
+                Some(r.word.clone()),
                 "{lang} wordtree {}",
                 r.word
             );
@@ -92,24 +92,13 @@ fn wordtree_corrects_all_edit_kinds_isolated() {
     //   - "aple"   (delete a p; the README's OWN example string) -> finds "apple"
     //   - "appale" (insert an a)               -> finds "apple"
     let mut b = wordtree::Builder::new();
-    b.add_word("apple", 99, 1);
-    b.add_word("apply", 80, 2);
-    b.add_word("apricot", 50, 3);
+    b.add_word("apple", 99);
+    b.add_word("apply", 80);
+    b.add_word("apricot", 50);
     b.organize_into_folders(100);
-    let tree = b.to_tree();
+    let (tree, _) = b.to_owned_tree();
 
-    let words = |q: &str| -> Vec<String> {
-        use wordtree::TreeFn;
-        tree.suggestions(q, |_| true)
-            .into_iter()
-            .filter_map(|s| match s.expr_index {
-                1 => Some("apple".to_string()),
-                2 => Some("apply".to_string()),
-                3 => Some("apricot".to_string()),
-                _ => None,
-            })
-            .collect()
-    };
+    let words = |q: &str| wordtree_suggest_words(&tree, q);
 
     for (typo, kind) in [
         ("appel", "transpose"),
@@ -143,7 +132,7 @@ fn diagnose_typo_recall_by_kind() {
         let mut sy = 0;
         let mut shown = 0;
         for q in &qs {
-            let wt_words = wordtree_suggest_words(&tree, &ds, &q.text);
+            let wt_words = wordtree_suggest_words(&tree, &q.text);
             let sy_words = symspell_suggest_words(&sym, &q.text);
             let wt_hit = wt_words.iter().any(|w| w == &q.target);
             if wt_hit {

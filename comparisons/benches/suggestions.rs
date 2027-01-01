@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use comparisons::*;
 use criterion::{Criterion, criterion_group, criterion_main};
-use wordtree::TreeFn;
 
 /// First generated typo of a given edit kind (deterministic set).
 fn pick_typo(ds: &Dataset, kind: EditKind) -> FuzzyQuery {

@@ -3,7 +3,6 @@
 //! for the soundness gate). These are fast and always-on.
 
 use super::{SV, SuggestionType, suggestions_of, sv_rows};
-use crate::trie::TreeFn;
 
 /// A deterministic, well-spread sample of fixture words.
 fn sample() -> Vec<(String, u16, u32)> {
@@ -85,7 +84,7 @@ fn every_word_matches_itself() {
         let matched =
             SV.0.suggestions(&w, |_| true)
                 .into_iter()
-                .any(|s| s.kind == SuggestionType::Matching && s.expr_index == idx);
+                .any(|s| s.kind == SuggestionType::Matching && s.number == idx);
         assert!(matched, "word {w:?} (idx {idx}) did not match itself");
     }
 }
@@ -99,9 +98,12 @@ fn walk_prunes_the_vast_majority_of_the_tree() {
     // being flaky.
     for q in ["allmanhet", "alla", "afrikanska"] {
         let mut ledger = crate::StateLedger::default();
-        let _ =
-            SV.0.root()
-                .suggestions_with_ledger(q, |_| true, crate::Caps::default(), &mut ledger);
+        let _ = SV.0.root().unwrap().suggestions_with_ledger(
+            q,
+            |_| true,
+            crate::Caps::default(),
+            &mut ledger,
+        );
         let visited = ledger
             .0
             .iter()

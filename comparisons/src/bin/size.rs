@@ -81,10 +81,8 @@ fn measure_one(lang: &str, engine: &str) {
             let tree = build_wordtree(&ds.rows);
             std::hint::black_box(&tree);
             let (live, peak) = snapshot(before);
-            // rkyv serialized payload == the mmappable bytes.
-            let ser = rkyv::to_bytes::<rkyv::rancor::Error>(&tree)
-                .expect("rkyv")
-                .len();
+            // The tree is used in the form that it has in a file.
+            let ser = tree.as_bytes().len();
             row(lang, engine, n, live, peak, Some(ser));
             std::hint::black_box(&tree);
         }

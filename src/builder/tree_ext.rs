@@ -1,52 +1,20 @@
 use super::node_ext::InsertionPoint::{Before, First, Last, Match};
 use super::{NodeData, NodeRefExt};
 use ego_tree::{NodeId, Tree};
-use nonmax::NonMaxU32;
 
 pub trait TreeExt {
-    /// if the char is found then updates that entry
-    /// otherwise inserts a new child at alphabetically sorted position
-    fn update_or_insert_child(
-        &mut self,
-        current: NodeId,
-        node_char: char,
-        percentile: u16,
-        expr_index: Option<NonMaxU32>,
-    ) -> NodeId;
+    /// The child with this char, which is inserted at its alphabetically sorted position if there is none
+    fn child_or_insert(&mut self, current: NodeId, node_char: char) -> NodeId;
 }
 
 impl TreeExt for Tree<NodeData> {
-    fn update_or_insert_child(
-        &mut self,
-        id: NodeId,
-        node_char: char,
-        percentile: u16,
-        expr_index: Option<NonMaxU32>,
-    ) -> NodeId {
+    fn child_or_insert(&mut self, id: NodeId, node_char: char) -> NodeId {
+        let new = || NodeData::new(node_char);
         match self.get_unchecked(id).insertion_point_for(&node_char) {
-            First => self
-                .get_unchecked_mut(id)
-                .prepend(NodeData::new(node_char, percentile, expr_index))
-                .id(),
-            Last => self
-                .get_unchecked_mut(id)
-                .append(NodeData::new(node_char, percentile, expr_index))
-                .id(),
-            Match(child_id) => {
-                // `the` when `they` was added before. Of two that are the same word, for example
-                // composed and decomposed, the better one is kept.
-                let node = self.val_mut(child_id);
-                let is_better = node.expr_index.is_none() || percentile > node.percentile;
-                if expr_index.is_some() && is_better {
-                    node.expr_index = expr_index;
-                    node.percentile = percentile;
-                }
-                child_id
-            }
-            Before(child_id) => self
-                .get_unchecked_mut(child_id)
-                .insert_before(NodeData::new(node_char, percentile, expr_index))
-                .id(),
+            First => self.get_unchecked_mut(id).prepend(new()).id(),
+            Last => self.get_unchecked_mut(id).append(new()).id(),
+            Match(child_id) => child_id,
+            Before(child_id) => self.get_unchecked_mut(child_id).insert_before(new()).id(),
         }
     }
 }

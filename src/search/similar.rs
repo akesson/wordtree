@@ -1,5 +1,5 @@
 use super::{NodeRef, Suggestion};
-use std::{cmp::Reverse, ops::Deref};
+use std::cmp::Reverse;
 use unicode_normalization::{
     UnicodeNormalization,
     char::{canonical_combining_class, decompose_canonical},
@@ -110,44 +110,44 @@ impl Compare {
 }
 
 /// A node that is spelled as the typed text, except for upper case, accents and apostrophes
-pub(super) struct SimilarNode<'a, V: Deref<Target = [u8]>> {
-    pub node: NodeRef<'a, V>,
+pub(super) struct SimilarNode<'a> {
+    pub node: NodeRef<'a>,
     /// If it could be exactly what was typed, see [`is_typed`]
     pub as_typed: bool,
     /// If it has the same accents
     pub same_letters: bool,
 }
 
-impl<V: Deref<Target = [u8]>> SimilarNode<'_, V> {
+impl SimilarNode<'_> {
     /// The word that was typed, if there is no exact one. Like that one, it doesn't have to be a
     /// candidate.
     pub fn typed_word(nodes: &[Self], is_candidate: &impl Fn(u32) -> bool) -> Option<Suggestion> {
         let nodes = nodes.iter().filter(|node| node.as_typed);
         let words = nodes.filter_map(|node| node.node.word_value());
-        let (percentile, expr_index) =
+        let (percentile, number) =
             words.max_by_key(|(percentile, i)| (is_candidate(*i), *percentile))?;
-        Some(Suggestion::matching(percentile, expr_index))
+        Some(Suggestion::matching(percentile, number))
     }
 }
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
-    pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a, V>> {
+impl<'a> NodeRef<'a> {
+    pub(super) fn find_similar(&self, query: &[char]) -> Vec<SimilarNode<'a>> {
         let mut found = Vec::new();
         self.add_similar(query, (true, true), &mut found);
         found
     }
 
-    /// See [`crate::TreeFn::similar_words`]
+    /// See [`crate::ArchivedTree::similar_words`]
     pub(crate) fn similar_words(&self, text: &str) -> Vec<u32> {
         let query: Vec<char> = text.chars().collect();
         let exact = self.clone().index_of(text);
         let similar = self.find_similar(&query).into_iter();
         let mut words: Vec<_> = similar
             .filter_map(|similar| {
-                let (percentile, expr_index) = similar.node.word_value()?;
-                let is_exact = exact == Some(expr_index);
+                let (percentile, number) = similar.node.word_value()?;
+                let is_exact = exact == Some(number);
                 let order = (is_exact, similar.as_typed, percentile);
-                Some((similar.same_letters, order, expr_index))
+                Some((similar.same_letters, order, number))
             })
             .collect();
         if words.iter().any(|(same_letters, ..)| *same_letters) {
@@ -160,12 +160,12 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     /// The word that looks the same, see [`plain_text`]. The most common one if there are several.
     pub(crate) fn index_of_plain(&self, text: &str) -> Option<u32> {
         let chars: Vec<char> = text.chars().map(plain).collect();
-        self.plain_word(&chars).map(|(_, expr_index)| expr_index)
+        self.plain_word(&chars).map(|(_, number)| number)
     }
 
     fn plain_word(&self, chars: &[char]) -> Option<(u16, u32)> {
         let (first, rest) = chars.split_first()?;
-        let mut node = self.clone();
+        let mut node = *self;
         let mut best = None;
         loop {
             if plain(node.char()) == *first {
@@ -185,20 +185,19 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         &self,
         query: &[char],
         (as_typed, same_letters): (bool, bool),
-        found: &mut Vec<SimilarNode<'a, V>>,
+        found: &mut Vec<SimilarNode<'a>>,
     ) {
         let Some((typed, rest)) = query.split_first() else {
             return;
         };
         let base = base_letter(*typed);
-        let mut node = self.clone();
+        let mut node = *self;
         loop {
             let c = node.char();
             if base_letter(c) == base {
                 let as_typed = as_typed && is_typed(*typed, c);
                 let same_letters = same_letters && is_same_letter(*typed, c);
                 if rest.is_empty() {
-                    let node = node.clone();
                     found.push(SimilarNode {
                         node,
                         as_typed,

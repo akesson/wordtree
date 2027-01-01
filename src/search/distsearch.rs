@@ -6,25 +6,24 @@ use super::ledger::SearchDecision::{DoSearch, MinDistTooBig, NoChildren};
 
 use super::{MaxArr, MaxVal, NodeRef, Suggestion, similar::Compare};
 use crate::editdist::{band_dist, base_band, fill_band, row_min};
-use std::ops::Deref;
 
 #[derive(Debug)]
-pub struct AltPath<'a, V: Deref<Target = [u8]>> {
-    pub node: NodeRef<'a, V>,
+pub struct AltPath<'a> {
+    pub node: NodeRef<'a>,
     pub max_child_percentile: u16,
     pub path: String,
 }
 
-impl<'a, V: Deref<Target = [u8]>> AltPath<'a, V> {
-    fn from(node: &NodeRef<'a, V>, path: String) -> Self {
+impl<'a> AltPath<'a> {
+    fn from(node: &NodeRef<'a>, path: String) -> Self {
         Self {
-            node: node.clone(),
-            max_child_percentile: node.max_child_percentile(),
+            node: *node,
+            max_child_percentile: node.exact_max_child_percentile(),
             path,
         }
     }
 }
-impl<V: Deref<Target = [u8]>> std::fmt::Display for AltPath<'_, V> {
+impl std::fmt::Display for AltPath<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(
             f,
@@ -35,16 +34,16 @@ impl<V: Deref<Target = [u8]>> std::fmt::Display for AltPath<'_, V> {
     }
 }
 
-impl<V: Deref<Target = [u8]>> MaxVal<u16> for AltPath<'_, V> {
+impl MaxVal<u16> for AltPath<'_> {
     fn value(&self) -> u16 {
         self.max_child_percentile
     }
 }
 
 type Spellings = MaxArr<u16, Suggestion>;
-type AltPaths<'a, V> = MaxArr<u16, AltPath<'a, V>>;
+type AltPaths<'a> = MaxArr<u16, AltPath<'a>>;
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+impl<'a> NodeRef<'a> {
     /// Walks the trie computing an incremental, banded Damerau-Levenshtein DP per
     /// node (see [`crate::editdist`]); the const `W` is the band width `2K+1` for
     /// the max edit distance `K`. Collects complete words within `K` as spelling
@@ -61,7 +60,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         query: &[char],
         is_candidate: &F,
         spellings: &mut Spellings,
-        altpaths: &mut AltPaths<'a, V>,
+        altpaths: &mut AltPaths<'a>,
         compare: Compare,
         ledger: &mut L,
     ) where
@@ -104,7 +103,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         rows: &mut Vec<[u8; W]>,
         is_candidate: &F,
         spellings: &mut Spellings,
-        altpaths: &mut AltPaths<'a, V>,
+        altpaths: &mut AltPaths<'a>,
         compare: Compare,
         ledger: &mut L,
     ) where
@@ -113,7 +112,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         let n = query.len();
         // The max edit distance this band width encodes (W = 2K + 1).
         let k = ((W - 1) / 2) as u8;
-        let mut cursor = self.clone();
+        let mut cursor = *self;
         loop {
             let ch = cursor.char();
             let compared = compare.apply(ch);
@@ -140,10 +139,10 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             } else if dist <= k {
                 // a complete word within edit distance — a spelling correction
                 match cursor.word_value() {
-                    Some((percentile, expr_index)) => {
+                    Some((percentile, number)) => {
                         if spellings.accepts(percentile) {
-                            if is_candidate(expr_index) {
-                                spellings.add(Suggestion::spelling(percentile, expr_index));
+                            if is_candidate(number) {
+                                spellings.add(Suggestion::spelling(percentile, number));
                                 WordKept
                             } else {
                                 CandidateDiscarded
@@ -165,11 +164,17 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
             if dist <= k && altpaths.accepts(cursor.max_child_percentile()) {
-                altpaths.add(AltPath::from(&cursor, path.clone()));
+                // that one is rounded up, which would prefer some that aren't better
+                let altpath = AltPath::from(&cursor, path.clone());
+                if altpaths.accepts(altpath.max_child_percentile) {
+                    altpaths.add(altpath);
+                }
             }
 
-            let children = cursor.children();
-            let search = if min > k {
+            // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR
+            let is_near = min <= k;
+            let children = is_near.then(|| cursor.children()).flatten();
+            let search = if !is_near {
                 MinDistTooBig
             } else if children.is_some() {
                 DoSearch
@@ -188,10 +193,7 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                 Some(search),
             );
 
-            // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR
-            if min <= k
-                && let Some(children) = children
-            {
+            if let Some(children) = children {
                 children.dist_walk::<W, F, L>(
                     depth + 1,
                     Some(compared),
@@ -217,30 +219,27 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
 #[test]
 fn test_direct() {
     use crate::search::StateLedger;
-    use crate::trie::TreeFn;
 
     let mut generator = crate::Builder::new();
-    generator.add_words(vec![
-        ("abcd", 0, 1),
-        ("a123", 0, 2),
-        ("ab23", 0, 6),
-        ("abc3", 0, 7),
-    ]);
+    generator.add_words(vec![("abcd", 0), ("a123", 0), ("ab23", 0), ("abc3", 0)]);
     generator.organize_into_folders(3);
 
-    let nodes = generator.to_tree();
+    let nodes = generator.to_owned_tree().0;
     let chars = "abcd".chars().collect::<Vec<char>>();
     let mut ledger = StateLedger::default();
     let mut spellings = Spellings::with_capacity(3);
     let mut altpaths = AltPaths::with_capacity(3);
-    nodes.root().dist_search::<{ crate::editdist::BAND }, _, _>(
-        &chars,
-        &|_| true,
-        &mut spellings,
-        &mut altpaths,
-        Compare::Exact,
-        &mut ledger,
-    );
+    nodes
+        .root()
+        .unwrap()
+        .dist_search::<{ crate::editdist::BAND }, _, _>(
+            &chars,
+            &|_| true,
+            &mut spellings,
+            &mut altpaths,
+            Compare::Exact,
+            &mut ledger,
+        );
 
     insta::assert_snapshot!(
         ledger
@@ -251,5 +250,5 @@ fn test_direct() {
             .join("\n")
     );
     // abc3 is the only word within edit distance 1 of "abcd" (substitute d->3).
-    assert_eq!("Spelling 7 0.0%", spellings.to_string());
+    assert_eq!("Spelling 2 0.0%", spellings.to_string());
 }

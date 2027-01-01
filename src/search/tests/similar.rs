@@ -2,8 +2,7 @@
 //! accents or the kind of apostrophe.
 
 use super::{SuggestionType, decode, tree_of};
-use crate::trie::TreeFn;
-use crate::{Caps, SuggestionOptions, Tree};
+use crate::{Caps, SuggestionOptions, test_tree::TestTree};
 use SuggestionType::{Extension, Matching, Spelling};
 
 const SIMILAR: SuggestionOptions = SuggestionOptions {
@@ -14,7 +13,7 @@ const SIMILAR: SuggestionOptions = SuggestionOptions {
     similar: true,
 };
 
-fn found(tree: &Tree, q: &str, options: SuggestionOptions) -> Vec<(SuggestionType, String)> {
+fn found(tree: &TestTree, q: &str, options: SuggestionOptions) -> Vec<(SuggestionType, String)> {
     let found = decode(tree, tree.suggestions_with(q, |_| true, options));
     found
         .into_iter()
@@ -22,7 +21,7 @@ fn found(tree: &Tree, q: &str, options: SuggestionOptions) -> Vec<(SuggestionTyp
         .collect()
 }
 
-fn words(tree: &Tree, q: &str) -> Vec<String> {
+fn words(tree: &TestTree, q: &str) -> Vec<String> {
     let found = found(tree, q, SIMILAR).into_iter();
     found.map(|(_, word)| word).collect()
 }
@@ -236,7 +235,7 @@ fn never_returns_duplicates_or_too_many() {
             let start: String = word.chars().take(n).collect();
             for q in [start.to_uppercase(), start.replace('ä', "a"), start] {
                 let found = tree.suggestions_with(&q, |_| true, SIMILAR);
-                let mut unique: Vec<u32> = found.iter().map(|s| s.expr_index).collect();
+                let mut unique: Vec<u32> = found.iter().map(|s| s.number).collect();
                 unique.sort();
                 unique.dedup();
                 assert!((1..=6).contains(&found.len()), "{q}: {found:?}");

@@ -23,31 +23,31 @@ impl SuggestionType {
 
 #[derive(PartialEq, Eq, Debug)]
 pub struct Suggestion {
-    pub expr_index: u32,
+    pub number: u32,
     pub percentile: u16,
     pub kind: SuggestionType,
 }
 
 impl Suggestion {
-    pub fn spelling(percentile: u16, expr_index: u32) -> Self {
+    pub fn spelling(percentile: u16, number: u32) -> Self {
         Self {
-            expr_index,
+            number,
             percentile,
             kind: SuggestionType::Spelling,
         }
     }
 
-    pub fn extension(percentile: u16, expr_index: u32) -> Self {
+    pub fn extension(percentile: u16, number: u32) -> Self {
         Self {
-            expr_index,
+            number,
             percentile,
             kind: SuggestionType::Extension,
         }
     }
 
-    pub fn matching(percentile: u16, expr_index: u32) -> Self {
+    pub fn matching(percentile: u16, number: u32) -> Self {
         Self {
-            expr_index,
+            number,
             percentile,
             kind: SuggestionType::Matching,
         }
@@ -82,7 +82,7 @@ impl std::fmt::Display for Suggestion {
             f,
             "{} {} {:.1}%",
             self.kind,
-            self.expr_index,
+            self.number,
             self.percentile as f32 / 10.0
         )
     }

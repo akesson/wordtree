@@ -8,7 +8,6 @@ mod suggestion;
 mod tests;
 
 use std::collections::HashSet;
-use std::ops::Deref;
 
 use super::NodeRef;
 use ledger::{KeepDecision, SearchDecision};
@@ -35,9 +34,9 @@ pub trait Ledger: Default {
         keep: KeepDecision,
         search: Option<SearchDecision>,
     );
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        node: &NodeRef<'_, V>,
+        node: &NodeRef<'_>,
         path: &str,
         keep: KeepDecision,
         search: SearchDecision,
@@ -59,9 +58,9 @@ impl Ledger for NoLedger {
         _search: Option<SearchDecision>,
     ) {
     }
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        _node: &NodeRef<'_, V>,
+        _node: &NodeRef<'_>,
         _path: &str,
         _keep: KeepDecision,
         _search: SearchDecision,
@@ -87,9 +86,9 @@ impl Ledger for StateLedger {
         self.0
             .push(LedgerLine::dist(word, query, dist, min, keep, search));
     }
-    fn record_freq<V: Deref<Target = [u8]>>(
+    fn record_freq(
         &mut self,
-        node: &NodeRef<'_, V>,
+        node: &NodeRef<'_>,
         path: &str,
         keep: KeepDecision,
         search: SearchDecision,
@@ -184,22 +183,22 @@ fn spellings_cap(query_len: usize, is_known: bool, caps: Caps) -> usize {
 }
 
 /// Order the collected suggestions: any exact match first, then descending
-/// percentile. Of those with the same `expr_index` only the first is kept.
+/// percentile. Of those with the same `number` only the first is kept.
 fn finish(mut suggestions: Vec<Suggestion>) -> Vec<Suggestion> {
     suggestions.sort();
     let mut seen = HashSet::new();
-    suggestions.retain(|s| seen.insert(s.expr_index));
+    suggestions.retain(|s| seen.insert(s.number));
     suggestions
 }
 
-impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
+impl<'a> NodeRef<'a> {
     /// Resolve the exact match for `chars`: the matched node (if any) and the seed
     /// suggestion list — a single `Matching` when the query is itself a
     /// word, otherwise empty. Shared by all three searchers.
-    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a, V>>, Vec<Suggestion>) {
+    fn exact_match(&self, chars: &[char]) -> (Option<NodeRef<'a>>, Vec<Suggestion>) {
         let found = self.find(chars);
         let suggestions = match found.as_ref().and_then(|f| f.word_value()) {
-            Some((percentile, expr_index)) => vec![Suggestion::matching(percentile, expr_index)],
+            Some((percentile, number)) => vec![Suggestion::matching(percentile, number)],
             None => vec![],
         };
         (found, suggestions)
@@ -253,8 +252,19 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             1.. if !is_known => cap.max(MAX_SUGGESTIONS),
             _ => cap,
         });
-        // the starts can be among them, and are searched anyway
-        let mut altpaths = MaxArr::with_capacity(3 + starts.len());
+        let below = |as_typed| {
+            let starts = starts.iter().filter(move |s| s.as_typed == as_typed);
+            starts
+                .map(|start| &start.node)
+                .filter(|node| node.has_children())
+        };
+        // corrections are only completed if what was typed can't be
+        let completes_typed = below(true).next().is_some();
+        let mut altpaths = MaxArr::with_capacity(match completes_typed {
+            true => 0,
+            // the starts can be among them, and are searched anyway
+            false => 3 + starts.len(),
+        });
         self.dist_search::<{ crate::editdist::BAND }, _, _>(
             &chars,
             &|i| start_words.iter().all(|word| word.1 != i) && is_candidate(i),
@@ -263,12 +273,12 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
             compare,
             ledger,
         );
-        let is_new = |suggestions: &[Suggestion], expr_index| {
-            suggestions.iter().all(|s| s.expr_index != expr_index) && is_candidate(expr_index)
+        let is_new = |suggestions: &[Suggestion], number| {
+            suggestions.iter().all(|s| s.number != number) && is_candidate(number)
         };
-        for (percentile, expr_index) in &start_words {
-            if spellings.accepts(*percentile) && is_new(&suggestions, *expr_index) {
-                spellings.add(Suggestion::spelling(*percentile, *expr_index));
+        for (percentile, number) in &start_words {
+            if spellings.accepts(*percentile) && is_new(&suggestions, *number) {
+                spellings.add(Suggestion::spelling(*percentile, *number));
             }
         }
         let mut spellings: Vec<Suggestion> = spellings.into_iter().collect();
@@ -278,30 +288,24 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
         // `to` for `To` at the start of a sentence, also if others are more common. It's
         // among the completions, so that a rare one isn't before those.
         for start in starts.iter().filter(|start| start.as_typed) {
-            if let Some((percentile, expr_index)) = start.node.word_value()
-                && is_new(&suggestions, expr_index)
+            if let Some((percentile, number)) = start.node.word_value()
+                && is_new(&suggestions, number)
             {
-                suggestions.push(Suggestion::extension(percentile, expr_index));
+                suggestions.push(Suggestion::extension(percentile, number));
             }
         }
 
         let mut extensions =
             MaxArr::with_capacity(MAX_SUGGESTIONS.saturating_sub(suggestions.len()));
         // a correction can also be a completion, and would take the place of another word
-        let is_new = |expr_index| is_new(&suggestions, expr_index);
-        for (percentile, expr_index) in start_words {
-            if extensions.accepts(percentile) && is_new(expr_index) {
-                extensions.add(Suggestion::spelling(percentile, expr_index));
+        let is_new = |number| is_new(&suggestions, number);
+        for (percentile, number) in start_words {
+            if extensions.accepts(percentile) && is_new(number) {
+                extensions.add(Suggestion::spelling(percentile, number));
             }
         }
-        let below = |as_typed| {
-            let starts = starts.iter().filter(move |s| s.as_typed == as_typed);
-            starts
-                .map(|start| &start.node)
-                .filter(|node| node.has_children())
-        };
         let mut less_similar = MaxArr::with_capacity(0);
-        if below(true).next().is_some() {
+        if completes_typed {
             for node in below(true) {
                 node.search_below(&is_new, &mut extensions, search, ledger);
             }
@@ -320,9 +324,9 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
                     .search_below(&is_new, &mut extensions, path, ledger);
             }
             for word in more_spellings {
-                let is_new = extensions.iter().all(|s| s.expr_index != word.expr_index);
+                let is_new = extensions.iter().all(|s| s.number != word.number);
                 if is_new && extensions.len() < extensions.capacity() {
-                    extensions.add(Suggestion::extension(word.percentile, word.expr_index));
+                    extensions.add(Suggestion::extension(word.percentile, word.number));
                 }
             }
         }
@@ -408,11 +412,11 @@ impl<'a, V: Deref<Target = [u8]>> NodeRef<'a, V> {
     }
 
     /// `None` for an empty text, as no node stands for it: this one is already the first letter.
-    pub fn find(&self, chars: &[char]) -> Option<NodeRef<'a, V>> {
+    pub fn find(&self, chars: &[char]) -> Option<NodeRef<'a>> {
         if chars.is_empty() {
             return None;
         }
-        let mut cursor = self.clone();
+        let mut cursor = *self;
         let mut to_find = chars.len();
 
         for (i, chr) in chars.iter().enumerate() {

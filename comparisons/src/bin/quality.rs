@@ -10,7 +10,7 @@
 //!   3. Autocomplete — top-5 agreement with the frequency oracle.
 
 use comparisons::*;
-use wordtree::{Caps, TreeFn};
+use wordtree::Caps;
 
 const PER_KIND: usize = 50;
 const PREFIXES: usize = 25;
@@ -39,7 +39,7 @@ fn main() {
         // Adapter table: name -> word list for a query.
         type SuggestFn<'a> = &'a dyn Fn(&str) -> Vec<String>;
         let engines: [(&str, SuggestFn); 3] = [
-            ("wordtree", &|q: &str| wordtree_suggest_words(&tree, &ds, q)),
+            ("wordtree", &|q: &str| wordtree_suggest_words(&tree, q)),
             ("symspell", &|q: &str| symspell_suggest_words(&sym, q)),
             ("fst-lev", &|q: &str| fst_suggest_words(&map, &ds, q)),
         ];
@@ -117,7 +117,7 @@ fn main() {
             let got: Vec<String> = tree
                 .corrections_with(&q.text, |_| true, Caps::uniform(64))
                 .into_iter()
-                .filter_map(|s| ds.word_of_expr(s.expr_index).map(|w| w.to_string()))
+                .filter_map(|s| tree.word(s.number))
                 .collect();
             ex_counts.push(got.len() as f64);
             let truth = ground_truth_dl1(&ds, &q.text);
@@ -141,7 +141,7 @@ fn main() {
         let wt_sugg_recall: Vec<f64> = prefixes
             .iter()
             .map(|p| {
-                let got: Vec<String> = wordtree_suggest_words(&tree, &ds, p)
+                let got: Vec<String> = wordtree_suggest_words(&tree, p)
                     .into_iter()
                     .take(5)
                     .collect();
@@ -151,7 +151,7 @@ fn main() {
         let wt_comp_recall: Vec<f64> = prefixes
             .iter()
             .map(|p| {
-                let got: Vec<String> = wordtree_complete_words(&tree, &ds, p)
+                let got: Vec<String> = wordtree_complete_words(&tree, p)
                     .into_iter()
                     .take(5)
                     .collect();
