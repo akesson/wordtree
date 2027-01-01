@@ -7,6 +7,10 @@ use std::{fmt, ops::Deref};
 /// as the search skips what is below a node if no word there can be common enough.
 pub(super) const ROUNDED_TO: u16 = 4;
 
+/// Nodes with fewer words below have no highest percentile, as those words can be looked at instead. This is so for more
+/// than 90% of the nodes of a large language.
+const MIN_WORDS: u32 = 4;
+
 /// The words as a tree of letters, which [`Builder`](crate::Builder) makes. It's only read in its archived form, so that
 /// it can be used directly from a file: see [`ArchivedTree`], and [`Self::to_owned`] for a tree that isn't in a file.
 ///
@@ -22,7 +26,9 @@ pub struct Tree {
     pub(super) is_folder: Bits,
     /// Of each word
     percentiles: Vec<u16>,
-    /// For each node that has children, the highest percentile of the words below it, see [`ROUNDED_TO`]
+    /// For each node that has children: whether it has a highest percentile, see [`MIN_WORDS`]
+    has_highest: Bits,
+    /// Of the words below those nodes, see [`ROUNDED_TO`]
     highest_below: Vec<u8>,
 }
 
@@ -36,13 +42,17 @@ pub struct NodeList {
     pub percentiles: Vec<Option<u16>>,
     /// The highest one of the words below, for nodes that have children
     pub highest_below: Vec<Option<u16>>,
+    /// The number of words below
+    pub words_below: Vec<u32>,
 }
 
 impl From<NodeList> for Tree {
     fn from(nodes: NodeList) -> Self {
         // fits, as the builder only accepts percentiles up to 1000
-        let highest_below = nodes.highest_below.iter().flatten();
-        let highest_below = highest_below.map(|highest| highest.div_ceil(ROUNDED_TO) as u8);
+        let parents = nodes.highest_below.iter().zip(&nodes.words_below);
+        let parents = parents.filter_map(|(highest, words)| Some(((*highest)?, *words)));
+        let highest_below = parents.clone().filter(|(_, words)| *words >= MIN_WORDS);
+        let highest_below = highest_below.map(|(highest, _)| highest.div_ceil(ROUNDED_TO) as u8);
         let is_some =
             |percentiles: &[Option<u16>]| percentiles.iter().map(Option::is_some).collect();
         Self {
@@ -52,6 +62,10 @@ impl From<NodeList> for Tree {
             is_word: is_some(&nodes.percentiles),
             is_folder: nodes.is_folder.into_iter().collect(),
             percentiles: nodes.percentiles.into_iter().flatten().collect(),
+            has_highest: parents
+                .clone()
+                .map(|(_, words)| words >= MIN_WORDS)
+                .collect(),
             highest_below: highest_below.collect(),
         }
     }
@@ -116,11 +130,16 @@ impl ArchivedTree {
         (parent < pos).then_some(parent)
     }
 
-    /// By the number of nodes with children before this one
+    /// By the number of nodes with children before this one. `None` if it only has a few words below.
     #[inline]
-    pub(super) fn highest_below(&self, parent: usize) -> u16 {
-        let highest = self.highest_below.get(parent);
-        highest.map_or(0, |highest| u16::from(*highest) * ROUNDED_TO)
+    pub(super) fn highest_below(&self, parent: usize) -> Option<u16> {
+        if !self.has_highest.get(parent) {
+            return None;
+        }
+        let highest = self
+            .highest_below
+            .get(self.has_highest.count_before(parent))?;
+        Some(u16::from(*highest) * ROUNDED_TO)
     }
 }
 

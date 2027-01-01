@@ -1,4 +1,4 @@
-use super::ArchivedTree;
+use super::{ArchivedTree, tree::ROUNDED_TO};
 use std::cmp::Ordering;
 
 /// A letter of a word. The next ones are its children, and the alternatives to it are its siblings.
@@ -20,7 +20,34 @@ impl<'a> Below<'a> {
     /// See [`NodeRef::max_child_percentile`]
     #[inline]
     pub fn max_percentile(&self) -> u16 {
-        self.node.tree.highest_below(self.parent)
+        let stored = self.node.tree.highest_below(self.parent);
+        stored.unwrap_or_else(|| self.exact_max().div_ceil(ROUNDED_TO) * ROUNDED_TO)
+    }
+
+    /// Goes through the words, but not those that can't have the highest percentile
+    fn exact_max(&self) -> u16 {
+        let mut highest = 0;
+        // most often only one at a time, and then nothing is allocated
+        let (mut next, mut others) = (Some(*self), vec![]);
+        while let Some(below) = next.take().or_else(|| others.pop()) {
+            let stored = below.node.tree.highest_below(below.parent);
+            if stored.is_some_and(|stored| stored <= highest) {
+                continue;
+            }
+            let Some(mut node) = below.first_child() else {
+                continue;
+            };
+            loop {
+                highest = highest.max(node.percentile());
+                if let Some(below) = node.below() {
+                    others.extend(next.replace(below));
+                }
+                if !node.move_to_next_sibling() {
+                    break;
+                }
+            }
+        }
+        highest
     }
 
     /// `None` only if the data is damaged
@@ -87,24 +114,7 @@ impl<'a> NodeRef<'a> {
 
     /// Like [`Self::max_child_percentile`], but exact. It's looked up in the children, so it takes longer.
     pub fn exact_max_child_percentile(&self) -> u16 {
-        let rounded = self.max_child_percentile();
-        let mut highest = 0;
-        // the first ones of siblings
-        let mut to_search: Vec<Self> = self.children().into_iter().collect();
-        while highest < rounded
-            && let Some(mut node) = to_search.pop()
-        {
-            loop {
-                highest = highest.max(node.percentile());
-                // the highest one is rounded to the same
-                let below = node.below().filter(|b| b.max_percentile() == rounded);
-                to_search.extend(below.and_then(|below| below.first_child()));
-                if !node.move_to_next_sibling() {
-                    break;
-                }
-            }
-        }
-        highest
+        self.below().map_or(0, |below| below.exact_max())
     }
 
     #[inline]
