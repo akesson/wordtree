@@ -163,21 +163,19 @@ impl<'a> NodeRef<'a> {
             // the full-word distance (not the prefix distance `min`) avoids seeding
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
-            // the whole word can only be near if its start is
-            let is_near = min <= k;
-            let below = is_near.then(|| cursor.below()).flatten();
-            if dist <= k
-                && altpaths.capacity() > 0
-                && below.is_none_or(|below| below.can_have(|max| altpaths.accepts(max)))
-            {
-                let highest = below.map_or(0, |below| below.max_percentile());
-                if altpaths.accepts(highest) {
-                    altpaths.add(AltPath::new(&cursor, highest, path.clone()));
+            if dist <= k && altpaths.capacity() > 0 {
+                let below = cursor.below();
+                if below.is_none_or(|below| below.can_have(|max| altpaths.accepts(max))) {
+                    let highest = below.map_or(0, |below| below.max_percentile());
+                    if altpaths.accepts(highest) {
+                        altpaths.add(AltPath::new(&cursor, highest, path.clone()));
+                    }
                 }
             }
 
             // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR
-            let children = below.and_then(|below| below.first_child());
+            let is_near = min <= k;
+            let children = is_near.then(|| cursor.children()).flatten();
             let search = if !is_near {
                 MinDistTooBig
             } else if children.is_some() {
