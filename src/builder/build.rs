@@ -136,15 +136,15 @@ impl Builder {
                 to_process.extend(node.first_child().map(|child| (Some(pos), child)));
             }
         }
-        nodes.highest_below = vec![None; parents.len()];
         nodes.words_below = vec![0; parents.len()];
+        nodes.highest_below = vec![0; parents.len()];
         // children are after their parents, and those without children are words
         for (pos, parent) in parents.into_iter().enumerate().rev() {
             if let Some(parent) = parent {
-                let highest = nodes.highest_below[pos].max(nodes.percentiles[pos]);
+                let word = nodes.percentiles[pos];
+                nodes.words_below[parent] += nodes.words_below[pos] + u32::from(word.is_some());
+                let highest = nodes.highest_below[pos].max(word.unwrap_or(0));
                 nodes.highest_below[parent] = nodes.highest_below[parent].max(highest);
-                let words = nodes.words_below[pos] + u32::from(nodes.percentiles[pos].is_some());
-                nodes.words_below[parent] += words;
             }
         }
         let added = self.added.iter().map(|word| numbers[*word as usize]);

@@ -1,4 +1,4 @@
-use super::{ArchivedTree, tree::ROUNDED_TO};
+use super::ArchivedTree;
 use std::cmp::Ordering;
 
 /// A letter of a word. The next ones are its children, and the alternatives to it are its siblings.
@@ -17,21 +17,31 @@ pub struct Below<'a> {
 }
 
 impl<'a> Below<'a> {
-    /// See [`NodeRef::max_child_percentile`]
+    /// `false` if the words have no percentile that is accepted, where higher ones are more likely to be. It's only a
+    /// lookup, so it can also be `true` for these: if there are only a few words or if the highest one is almost accepted.
     #[inline]
-    pub fn max_percentile(&self) -> u16 {
-        let stored = self.node.tree.highest_below(self.parent);
-        stored.unwrap_or_else(|| self.exact_max().div_ceil(ROUNDED_TO) * ROUNDED_TO)
+    pub fn can_have(&self, accepts: impl FnOnce(u16) -> bool) -> bool {
+        self.stored_max().is_none_or(accepts)
     }
 
-    /// Goes through the words, but not those that can't have the highest percentile
-    fn exact_max(&self) -> u16 {
+    /// Rounded up, and `None` if there are only a few words. Then no node below has one either.
+    #[inline]
+    fn stored_max(&self) -> Option<u16> {
+        self.node.tree.highest_below(self.parent)
+    }
+
+    /// See [`NodeRef::max_child_percentile`]
+    pub fn max_percentile(&self) -> u16 {
+        let limit = self.stored_max();
         let mut highest = 0;
         // most often only one at a time, and then nothing is allocated
         let (mut next, mut others) = (Some(*self), vec![]);
-        while let Some(below) = next.take().or_else(|| others.pop()) {
-            let stored = below.node.tree.highest_below(below.parent);
-            if stored.is_some_and(|stored| stored <= highest) {
+        while limit != Some(highest)
+            && let Some(below) = next.take().or_else(|| others.pop())
+        {
+            // the highest one is rounded to the limit
+            let can_be_higher = |max| max > highest && Some(max) == limit;
+            if limit.is_some() && !below.can_have(can_be_higher) {
                 continue;
             }
             let Some(mut node) = below.first_child() else {
@@ -106,15 +116,9 @@ impl<'a> NodeRef<'a> {
         self.tree.is_folder.get(self.pos)
     }
 
-    /// The highest percentile of the words below this node, rounded up to a multiple of 4. 0 if there are none.
-    #[inline]
+    /// The highest percentile of the words below this node. 0 if there are none. It's looked up in the children.
     pub fn max_child_percentile(&self) -> u16 {
         self.below().map_or(0, |below| below.max_percentile())
-    }
-
-    /// Like [`Self::max_child_percentile`], but exact. It's looked up in the children, so it takes longer.
-    pub fn exact_max_child_percentile(&self) -> u16 {
-        self.below().map_or(0, |below| below.exact_max())
     }
 
     #[inline]

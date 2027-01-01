@@ -15,10 +15,10 @@ pub struct AltPath<'a> {
 }
 
 impl<'a> AltPath<'a> {
-    fn from(node: &NodeRef<'a>, path: String) -> Self {
+    fn new(node: &NodeRef<'a>, max_child_percentile: u16, path: String) -> Self {
         Self {
             node: *node,
-            max_child_percentile: node.exact_max_child_percentile(),
+            max_child_percentile,
             path,
         }
     }
@@ -163,17 +163,20 @@ impl<'a> NodeRef<'a> {
             // the full-word distance (not the prefix distance `min`) avoids seeding
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
-            if dist <= k && altpaths.accepts(cursor.max_child_percentile()) {
-                // that one is rounded up, which would prefer some that aren't better
-                let altpath = AltPath::from(&cursor, path.clone());
-                if altpaths.accepts(altpath.max_child_percentile) {
-                    altpaths.add(altpath);
+            let below = cursor.below();
+            if dist <= k
+                && altpaths.capacity() > 0
+                && below.is_none_or(|below| below.can_have(|max| altpaths.accepts(max)))
+            {
+                let highest = below.map_or(0, |below| below.max_percentile());
+                if altpaths.accepts(highest) {
+                    altpaths.add(AltPath::new(&cursor, highest, path.clone()));
                 }
             }
 
             // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR
             let is_near = min <= k;
-            let children = is_near.then(|| cursor.children()).flatten();
+            let children = below.filter(|_| is_near).and_then(|b| b.first_child());
             let search = if !is_near {
                 MinDistTooBig
             } else if children.is_some() {
