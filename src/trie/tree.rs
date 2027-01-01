@@ -1,7 +1,11 @@
-use super::{NodeRef, bits::Bits, letters::Letters, levels};
+use super::{NodeRef, bits::Bits, letters::Letters};
 use crate::{Caps, Suggestion, SuggestionOptions, search::NoLedger};
 use rkyv::{Archive, Deserialize, Serialize, rancor, util::AlignedVec};
 use std::{fmt, ops::Deref};
+
+/// The highest percentiles below the nodes are rounded up to a multiple of this, so that they fit in a byte. Never down,
+/// as the search skips what is below a node if no word there can be common enough.
+pub(super) const ROUNDED_TO: u16 = 4;
 
 /// The words as a tree of letters, which [`Builder`](crate::Builder) makes. It's only read in its archived form, so that
 /// it can be used directly from a file: see [`ArchivedTree`], and [`Self::to_owned`] for a tree that isn't in a file.
@@ -16,11 +20,9 @@ pub struct Tree {
     pub(super) has_children: Bits,
     pub(super) is_word: Bits,
     pub(super) is_folder: Bits,
-    /// The percentiles of the levels below
-    levels: Vec<u16>,
-    /// The level of each word
-    words: Vec<u8>,
-    /// For each node that has children, the highest level of the words below it
+    /// Of each word
+    percentiles: Vec<u16>,
+    /// For each node that has children, the highest percentile of the words below it, see [`ROUNDED_TO`]
     highest_below: Vec<u8>,
 }
 
@@ -37,14 +39,13 @@ pub struct NodeList {
 }
 
 impl From<NodeList> for Tree {
+    /// # Panics
+    /// If a percentile is above 1000
     fn from(nodes: NodeList) -> Self {
-        let levels = levels::levels(nodes.percentiles.iter().copied().flatten());
-        let levels_of = |percentiles: &[Option<u16>]| {
-            let percentiles = percentiles.iter().flatten();
-            percentiles
-                .map(|percentile| levels::level_of(&levels, *percentile))
-                .collect()
-        };
+        let highest_below = nodes.highest_below.iter().flatten().map(|percentile| {
+            assert!(*percentile <= 1000, "percentiles are at most 1000");
+            percentile.div_ceil(ROUNDED_TO) as u8
+        });
         let is_some =
             |percentiles: &[Option<u16>]| percentiles.iter().map(Option::is_some).collect();
         Self {
@@ -53,9 +54,8 @@ impl From<NodeList> for Tree {
             has_children: is_some(&nodes.highest_below),
             is_word: is_some(&nodes.percentiles),
             is_folder: nodes.is_folder.into_iter().collect(),
-            words: levels_of(&nodes.percentiles),
-            highest_below: levels_of(&nodes.highest_below),
-            levels,
+            percentiles: nodes.percentiles.into_iter().flatten().collect(),
+            highest_below: highest_below.collect(),
         }
     }
 }
@@ -127,15 +127,8 @@ impl ArchivedTree {
 
     #[inline]
     pub(super) fn max_child_percentile(&self, pos: usize) -> u16 {
-        let level = self.highest_below.get(self.has_children.count_before(pos));
-        level.map_or(0, |level| self.percentile_of(*level))
-    }
-
-    #[inline]
-    fn percentile_of(&self, level: u8) -> u16 {
-        self.levels
-            .get(level as usize)
-            .map_or(0, |percentile| percentile.to_native())
+        let highest = self.highest_below.get(self.has_children.count_before(pos));
+        highest.map_or(0, |highest| u16::from(*highest) * ROUNDED_TO)
     }
 }
 
@@ -147,7 +140,7 @@ impl ArchivedTree {
 
     /// The number of words. Their numbers, the `expr_index`, are less than this.
     pub fn word_count(&self) -> u32 {
-        self.words.len() as u32
+        self.percentiles.len() as u32
     }
 
     /// The text of a word, which is [NFC](unicode_normalization::UnicodeNormalization::nfc).
@@ -161,11 +154,11 @@ impl ArchivedTree {
         Some(letters.into_iter().rev().collect())
     }
 
-    /// How common a word is. Those of rare words can be a bit lower than what was added, see `levels`.
+    /// How common a word is
     #[inline]
     pub fn percentile(&self, expr_index: u32) -> u16 {
-        let level = self.words.get(expr_index as usize);
-        level.map_or(0, |level| self.percentile_of(*level))
+        let percentile = self.percentiles.get(expr_index as usize);
+        percentile.map_or(0, |percentile| percentile.to_native())
     }
 
     /// get the path of a word. Used for finding the filesystem path of a word

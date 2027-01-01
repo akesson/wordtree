@@ -18,7 +18,7 @@ impl<'a> AltPath<'a> {
     fn from(node: &NodeRef<'a>, path: String) -> Self {
         Self {
             node: *node,
-            max_child_percentile: node.max_child_percentile(),
+            max_child_percentile: node.exact_max_child_percentile(),
             path,
         }
     }
@@ -164,7 +164,11 @@ impl<'a> NodeRef<'a> {
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
             if dist <= k && altpaths.accepts(cursor.max_child_percentile()) {
-                altpaths.add(AltPath::from(&cursor, path.clone()));
+                // that one is rounded up, which would prefer some that aren't better
+                let altpath = AltPath::from(&cursor, path.clone());
+                if altpaths.accepts(altpath.max_child_percentile) {
+                    altpaths.add(altpath);
+                }
             }
 
             // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR

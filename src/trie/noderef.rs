@@ -56,13 +56,36 @@ impl<'a> NodeRef<'a> {
         self.tree.is_folder.get(self.pos)
     }
 
-    /// The highest percentile of the words below this node, or 0 if there are none
+    /// The highest percentile of the words below this node, rounded up to a multiple of 4. 0 if there are none.
     #[inline]
     pub fn max_child_percentile(&self) -> u16 {
         match self.has_children() {
             true => self.tree.max_child_percentile(self.pos),
             false => 0,
         }
+    }
+
+    /// Like [`Self::max_child_percentile`], but exact. It's looked up in the children, so it takes longer.
+    pub fn exact_max_child_percentile(&self) -> u16 {
+        let rounded = self.max_child_percentile();
+        let mut highest = 0;
+        // the first ones of siblings
+        let mut to_search: Vec<Self> = self.children().into_iter().collect();
+        while highest < rounded
+            && let Some(mut node) = to_search.pop()
+        {
+            loop {
+                highest = highest.max(node.percentile());
+                // the highest one is rounded to the same
+                if node.max_child_percentile() == rounded {
+                    to_search.extend(node.children());
+                }
+                if !node.move_to_next_sibling() {
+                    break;
+                }
+            }
+        }
+        highest
     }
 
     #[inline]

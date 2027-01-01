@@ -1,4 +1,4 @@
-use super::{ArchivedTree, NodeRef};
+use super::{ArchivedTree, NodeRef, tree::ROUNDED_TO};
 use crate::{Builder, OwnedTree, Tree};
 use insta::*;
 use rkyv::rancor;
@@ -53,18 +53,18 @@ fn test_serialize() {
 
     let (tree, added) = generator.to_owned_tree();
     // (first_child_pos, node_char, percentile, is_folder, max_child_percentile, is_last_sibling, expr_index)
-    assert_eq!(read(&tree, 0), (1, 'a', 0, true, 31, true, None)); // a:
+    assert_eq!(read(&tree, 0), (1, 'a', 0, true, 32, true, None)); // a:
     assert_eq!(read(&tree, 1), (0, 'a', 21, false, 0, false, Some(0))); // aa
-    assert_eq!(read(&tree, 2), (7, 'b', 0, true, 23, false, None)); // ab:
+    assert_eq!(read(&tree, 2), (7, 'b', 0, true, 24, false, None)); // ab:
     assert_eq!(read(&tree, 3), (9, 'd', 0, false, 24, false, None)); // ad
-    assert_eq!(read(&tree, 4), (10, 'e', 0, false, 25, false, None)); // ae
-    assert_eq!(read(&tree, 5), (11, 'f', 0, true, 30, false, None)); // af
-    assert_eq!(read(&tree, 6), (13, 'g', 0, false, 31, true, None)); // ag
+    assert_eq!(read(&tree, 4), (10, 'e', 0, false, 28, false, None)); // ae
+    assert_eq!(read(&tree, 5), (11, 'f', 0, true, 32, false, None)); // af
+    assert_eq!(read(&tree, 6), (13, 'g', 0, false, 32, true, None)); // ag
     assert_eq!(read(&tree, 7), (0, '1', 22, false, 0, false, Some(1))); // ab1
     assert_eq!(read(&tree, 8), (0, '2', 23, false, 0, true, Some(2))); // ab2
     assert_eq!(read(&tree, 9), (0, 'd', 24, false, 0, true, Some(3))); // add
     assert_eq!(read(&tree, 10), (0, 'e', 25, false, 0, true, Some(4))); // aee
-    assert_eq!(read(&tree, 11), (14, 'f', 26, true, 29, false, Some(5))); // aff
+    assert_eq!(read(&tree, 11), (14, 'f', 26, true, 32, false, Some(5))); // aff
     assert_eq!(read(&tree, 12), (0, 't', 30, false, 0, true, Some(6))); // aft
     assert_eq!(read(&tree, 13), (0, 'g', 31, false, 0, true, Some(7))); // agg
     assert_eq!(read(&tree, 14), (0, '1', 27, false, 0, false, Some(8))); // aff1
@@ -250,21 +250,13 @@ fn check(words: &[(String, u16)]) {
             start.1 = start.1.max(*percentile);
         }
     }
-    let percentiles = reference.values().map(|word| word.0);
-    let mut different: Vec<u16> = percentiles.collect();
-    different.sort_unstable();
-    different.dedup();
-    let is_exact = different.len() <= super::levels::MAX_LEVELS;
-
     for (((_, letters), (percentile, _)), number) in reference.iter().zip(0..) {
         let word: String = letters.iter().collect();
         assert_eq!(tree.index_of(&word), Some(number), "{word}");
         assert_eq!(tree.word(number).as_ref(), Some(&word));
-        let found = tree.percentile(number);
-        assert!(found <= *percentile);
-        assert!(!is_exact || found == *percentile, "{word}");
+        assert_eq!(tree.percentile(number), *percentile, "{word}");
         let node = tree.root().find(letters).unwrap();
-        assert_eq!(node.word_value(), Some((found, number)));
+        assert_eq!(node.word_value(), Some((*percentile, number)));
     }
     for (start, (mut next, highest)) in starts {
         next.sort_unstable();
@@ -274,20 +266,19 @@ fn check(words: &[(String, u16)]) {
             false => tree.root().find(&start).unwrap().children(),
         };
         let mut found = vec![];
-        let mut highest_found = 0;
         let mut node = first.unwrap();
         loop {
             found.push(node.char());
-            highest_found = highest_found.max(node.percentile().max(node.max_child_percentile()));
             if !node.move_to_next_sibling() {
                 break;
             }
         }
         assert_eq!(found, next, "{start:?}");
-        assert!(highest_found <= highest && (!is_exact || highest_found == highest));
         if !start.is_empty() {
             let node = tree.root().find(&start).unwrap();
-            assert_eq!(node.max_child_percentile(), highest_found, "{start:?}");
+            let rounded = highest.div_ceil(ROUNDED_TO) * ROUNDED_TO;
+            assert_eq!(node.max_child_percentile(), rounded, "{start:?}");
+            assert_eq!(node.exact_max_child_percentile(), highest, "{start:?}");
             let text: String = start.iter().collect();
             let is_word = reference.contains_key(&(start.len(), start));
             assert_eq!(tree.index_of(&text).is_some(), is_word);
@@ -393,4 +384,13 @@ fn is_part_of_other_data() {
     let language = rkyv::access::<ArchivedLanguage, rancor::Error>(&bytes).unwrap();
     assert_eq!(language.name, "Svenska");
     assert_eq!(language.tree.index_of("hus"), Some(0));
+}
+
+#[test]
+#[should_panic = "percentiles are at most 1000"]
+fn too_high_percentile() {
+    let mut builder = Builder::new();
+    builder.add_word("ab", 1001, 0);
+    builder.organize_into_folders(10);
+    builder.to_tree();
 }

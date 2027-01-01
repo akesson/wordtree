@@ -1,6 +1,5 @@
 mod bits;
 mod letters;
-mod levels;
 mod noderef;
 mod noderef_fn;
 mod stringdelim;

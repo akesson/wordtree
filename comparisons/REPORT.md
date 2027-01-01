@@ -179,14 +179,14 @@ engine has one.
 
 | lang | engine | unique words | live heap (MiB) | peak build (MiB) | serialized (MiB) |
 | ---- | ------ | -----------: | --------------: | ---------------: | ---------------: |
-| en | wordtree | 638545 | 5.98 | 246.79 | 5.98 |
+| en | wordtree | 638545 | 6.59 | 246.78 | 6.58 |
 | en | fst | 638545 | 10.00 | 30.51 | 6.70 |
 | en | boomphf | 638545 | 33.92 | 68.71 | - |
 | en | hashmap | 638545 | 38.66 | 38.66 | - |
 | en | sorted-vec | 638545 | 25.14 | 34.89 | - |
 | en | symspell | 638545 | 300.42 | 301.66 | - |
 | en | pruning-trie | 638545 | 79.07 | 79.07 | - |
-| sv | wordtree | 113220 | 1.26 | 31.68 | 1.26 |
+| sv | wordtree | 113220 | 1.37 | 31.67 | 1.36 |
 | sv | fst | 113220 | 1.25 | 7.35 | 1.19 |
 | sv | boomphf | 113220 | 4.58 | 9.26 | - |
 | sv | hashmap | 113220 | 5.16 | 5.16 | - |
@@ -194,12 +194,12 @@ engine has one.
 | sv | symspell | 113220 | 60.86 | 71.60 | - |
 | sv | pruning-trie | 113220 | 17.52 | 17.52 | - |
 
-(wordtree has 2,313,796 nodes en / 487,354 sv, which take about 2.7 bytes each including
+(wordtree has 2,313,796 nodes en / 487,354 sv, which take about 3 bytes each including
 the percentiles and the texts of the words, see the [README](../README.md#node-layout).)
 
 ### Finding D — wordtree and fst are the compact ones
 
-**wordtree 6.0** and fst 6.7 MiB serialized (en) are far below the other key-storing
+**wordtree 6.6** and fst 6.7 MiB serialized (en) are far below the other key-storing
 structures: sorted-Vec 25, boomphf 34, HashMap 39 MiB. fst minimises shared **prefixes and
 suffixes** (DAWG-like), and stores a value per word. wordtree shares prefixes only, but
 stores neither positions nor values: its words are numbered in the order of the tree, and the
@@ -212,11 +212,11 @@ parse or rebuild. fst is also mmap-able; HashMap/sorted-Vec/symspell are not (th
 rebuilt at startup).
 
 Two more honest notes:
-- **wordtree's build peaks at ~40× its final size** (247 MiB to produce 6 MiB),
+- **wordtree's build peaks at ~37× its final size** (247 MiB to produce 6.6 MiB),
   via the `ego-tree` builder — relevant if you generate trees on a constrained
   device.
 - **symspell trades memory for recall**: 300 MiB (en) for its delete-dictionary,
-  ~50× wordtree and ~45× fst, with no compact serialization.
+  ~46× wordtree and ~45× fst, with no compact serialization.
 - **boomphf** (`BoomHashMap`) stores the keys, so it can reject non-members; its
   34 MiB therefore includes the keys. It is exact-lookup-only (no autocomplete/correction/folders).
 
@@ -225,7 +225,7 @@ Two more honest notes:
 ## 3. Latency
 
 > The latencies were measured with the previous layout of wordtree (8 bytes per node, 21 MiB
-> en). With the current one, suggestions take about 15% longer, and words with many siblings
+> en). With the current one, suggestions take about 20% longer, and words with many siblings
 > are found faster.
 
 Criterion medians. Lookup is in **nanoseconds**; correction/autocomplete in
@@ -309,15 +309,15 @@ fst-based one; the axis it actually wins is **footprint and structure count**.
 | metric (en) | wordtree `suggestions()` | pruning-trie + fst-lev | pruning-trie + symspell |
 | ----------- | -----------------------: | ---------------------: | ----------------------: |
 | structures to build/ship | **1** | 2 | 2 |
-| live heap | **6.0 MiB** | 89.1 MiB | 379.5 MiB |
+| live heap | **6.6 MiB** | 89.1 MiB | 379.5 MiB |
 | zero-copy mmap | **yes** | partial (fst only) | no |
 | latency / keystroke † | 43.5 µs | ≈134 µs | ≈2.7 µs |
 
-sv has the same shape: live heap **1.3 MiB** vs 18.8 (fst stack) / 78.4 (symspell
+sv has the same shape: live heap **1.4 MiB** vs 18.8 (fst stack) / 78.4 (symspell
 stack); `suggestions()` 22.7 µs vs ≈77 / ≈2.3.
 
-So against an **fst** stack the single wordtree call is ~3× *faster* and ~15× smaller
-in one mmap; against a **symspell** stack it is ~10–16× slower on latency but ~60×
+So against an **fst** stack the single wordtree call is ~3× *faster* and ~13× smaller
+in one mmap; against a **symspell** stack it is ~10–16× slower on latency but ~57×
 smaller and a single mmap (symspell has no compact serialization, so half that stack
 cannot be mmapped). The combination wins on bytes and on "one file, one call" — not
 on speed.
@@ -346,7 +346,7 @@ speed.
 **The combined call (§3.4).** `suggestions()` runs the edit-distance walk on *every*
 call, even for a clean prefix, so it is structurally slower than either specialist
 alone — that is the price of one call doing both jobs. Its win is not latency but
-delivering fuzzy autocomplete from a single 6 MiB mmap instead of a two-structure
+delivering fuzzy autocomplete from a single 7 MiB mmap instead of a two-structure
 stack (89–380 MiB).
 
 The split is structural — the same mechanism behind Finding A: `corrections()` walks
@@ -368,7 +368,7 @@ On **every individual axis, a specialist beats wordtree**:
 
 - **Exact lookup:** HashMap and boomphf are fastest; wordtree is the slowest
   (~9–13× HashMap), though still tens of ns. Not a reason to choose wordtree.
-- **Size:** wordtree and fst are about the same (6.0 and 6.7 MiB en), and the others are at least
+- **Size:** wordtree and fst are about the same (6.6 and 6.7 MiB en), and the others are at least
   4× larger. wordtree's bytes include frequency + folders.
 - **Spelling correction:** wordtree corrects all four single-edit kinds (Finding A),
   and with `Caps::uniform` its `corrections()` returns the *complete* DL≤1 set —

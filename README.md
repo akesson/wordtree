@@ -26,8 +26,8 @@ about it:
 - **What's in the list?** Words are grouped into folders of ~100 (`path_of`), so a
   UI can offer a drill-down index for browsing, not just a search box.
 
-It also ships well: the whole structure — 638k English words in 6 MiB, 113k
-Swedish in 1.3 MiB — serialises with [`rkyv`](https://rkyv.org), and its on-disk
+It also ships well: the whole structure — 638k English words in 7 MiB, 113k
+Swedish in 1.4 MiB — serialises with [`rkyv`](https://rkyv.org), and its on-disk
 form *is* its in-memory form. Loading is an mmap; there is nothing to parse or
 rebuild, which matters on phones and other memory-tight, cold-start-sensitive
 targets.
@@ -119,7 +119,7 @@ The bundled benchmark and test word lists are derived from PanLex and Wiktionary
 
 # Word Tree
 
-A custom trie that stores words as a tree of chars, in about 2.7 bytes per char. Each node is
+A custom trie that stores words as a tree of chars, in about 3 bytes per char. Each node is
 followed by all its siblings, so the tree is laid out width-first. Some nodes are marked as
 folders such that, where possible, at most ~100 words land in each folder.
 
@@ -131,7 +131,7 @@ produces typo-tolerant autocomplete.
 
 The design targets alphabetic scripts (tens of distinct characters per language).
 Logographic scripts work, but suggestions are slow, since the walk visits every first letter:
-5 ms for Chinese with its 29,000, against 0.07 ms for English.
+5 ms for Chinese with its 29,000, against 0.08 ms for English.
 
 ## Node layout
 
@@ -156,21 +156,21 @@ from its number.
 | letter                                     | 1 byte per node, 2 for those that aren't common |
 | last sibling, has children, word, folder   | 1 bit per node each, and 1/7 for counting them  |
 | highest percentile of the words below      | 1 byte per node that has children               |
-| percentile                                 | 1 byte per word                                 |
+| percentile                                 | 2 bytes per word                                |
 
 - The [bits](src/trie/bits.rs) have a count for each 448 of them, and the
   [letters](src/trie/letters.rs) for each 64. So finding the children takes the same time
   anywhere in the tree.
-- There are at most 256 [levels](src/trie/levels.rs) of percentiles. If there are more
-  different percentiles, those of common words are kept apart, and similar ones of rarer words
-  become the same. So words with almost the same percentile can change places.
+- The highest percentile below a node is rounded up to a multiple of 4, for example 997 to
+  1000. So the walk below never skips a word, but can look at a few more. Where the exact one
+  decides what is suggested, it's looked up in the children.
 
 The highest percentile of the words below powers the
 [pruning-radix-trie](https://towardsdatascience.com/the-pruning-radix-trie-a-radix-trie-on-steroids-412807f77abc)
 walk: a subtree whose best percentile can't beat the current top-k is skipped.
 
-English takes 6.0 MiB, and 3.3 MB when compressed with zstd. Before, with 8 bytes per node and
-5 per word, it was 21.1 MiB, and suggestions were about 15% faster.
+English takes 6.6 MiB, and 3.5 MB when compressed with zstd. Before, with 8 bytes per node and
+5 per word, it was 21.1 MiB, and suggestions were about 20% faster.
 
 ## Edit distance
 
