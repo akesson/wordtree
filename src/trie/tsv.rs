@@ -7,6 +7,9 @@ use std::{fs, io};
 impl Tree {
     /// The tree of a file with a word and its percentile on each line, and the number of each of these words. Further
     /// columns and empty lines are ignored. The error for a line that is wrong says which one it is.
+    ///
+    /// # Panics
+    /// If there are more than 65,281 different letters. Chinese has about 30,000.
     pub fn read_tsv<P>(file: P) -> Result<(OwnedTree, Vec<u32>), io::Error>
     where
         P: AsRef<Path>,
@@ -27,6 +30,8 @@ impl Tree {
     ///
     /// # Panics
     /// If a word is empty or a percentile is above 1000, as [`Builder::add_word`]
+    ///
+    /// If there are more than 65,281 different letters. Chinese has about 30,000.
     pub fn from_tsv(lines: &[Entry]) -> (OwnedTree, Vec<u32>) {
         let mut generator = Builder::new();
         for entry in lines {

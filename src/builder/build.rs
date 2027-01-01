@@ -103,6 +103,9 @@ impl Builder {
 
     /// The tree, and the number of each added word, in the order that they were added. The words are numbered in the order
     /// of the tree, so that it doesn't have to store other numbers. Words that are the same have the same number.
+    ///
+    /// # Panics
+    /// If there are more than 65,281 different letters. Chinese has about 30,000.
     pub fn to_tree(self) -> (WordTree, Vec<u32>) {
         let mut nodes = NodeList::default();
         // of each different word, in the order that they were added
