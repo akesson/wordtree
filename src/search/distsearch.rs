@@ -163,7 +163,9 @@ impl<'a> NodeRef<'a> {
             // the full-word distance (not the prefix distance `min`) avoids seeding
             // shallow high-frequency nodes (a single corrected letter) that would
             // flood unrelated completions.
-            let below = cursor.below();
+            // the whole word can only be near if its start is
+            let is_near = min <= k;
+            let below = is_near.then(|| cursor.below()).flatten();
             if dist <= k
                 && altpaths.capacity() > 0
                 && below.is_none_or(|below| below.can_have(|max| altpaths.accepts(max)))
@@ -175,8 +177,7 @@ impl<'a> NodeRef<'a> {
             }
 
             // DESCEND UNLESS THE WHOLE SUBTREE IS TOO FAR
-            let is_near = min <= k;
-            let children = below.filter(|_| is_near).and_then(|b| b.first_child());
+            let children = below.and_then(|below| below.first_child());
             let search = if !is_near {
                 MinDistTooBig
             } else if children.is_some() {

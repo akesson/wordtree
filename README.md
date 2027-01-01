@@ -170,8 +170,7 @@ from its number.
   [letters](src/trie/letters.rs) for each 64. So finding the children takes the same time
   anywhere in the tree.
 - The highest percentile below a node is rounded up to a multiple of 4, for example 997 to
-  1000. So the walk below never skips a word, but can look at a few more. Where the exact one
-  decides what is suggested, it's looked up in the children.
+  1000. So the walk below never skips a word, but can look at a few more.
 - Most nodes only have a few words below, such as the `s` of `hous`. Those have no highest
   percentile, and the walk looks at the words.
 
@@ -182,10 +181,15 @@ walk: a subtree whose best percentile can't beat the current top-k is skipped.
 English takes 5.3 MiB, and 2.7 MB when compressed with zstd. With 8 bytes per node and 5 per
 word it was 21.1 MiB, and suggestions were about 20% faster.
 
-A highest percentile for all nodes would take 1.3 MiB more, and completing short texts would be
-faster: `co` takes 64 µs, and would take 6 µs. To also have it for the first node of each small
-group would take 0.3 MiB more, and then `co` takes 10 µs. Suggestions with corrections take 2-6%
-longer than with all of them, but up to 3 times as long for two letters.
+Which nodes have a highest percentile is a choice between size and speed, here for English:
+
+| nodes with a highest percentile                 | size    | completing `co` |
+| ----------------------------------------------- | ------- | --------------- |
+| all that have children                          | 6.6 MiB | 6 µs            |
+| also the first one of each small group of words | 5.6 MiB | 10 µs           |
+| only those with at least 4 words below          | 5.3 MiB | 48 µs           |
+
+The last one is used. Corrections and longer texts take less than 15% more time than with the first one.
 
 ## Edit distance
 
