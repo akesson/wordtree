@@ -8,7 +8,7 @@ mod trie;
 
 pub use builder::Builder;
 pub use expression::Expression;
-pub use search::{Caps, Suggestion, SuggestionOptions, is_start_of, plain_text};
+pub use search::{Caps, Suggestion, SuggestionOptions, is_start_of, plain_text, without_accents};
 pub use trie::tsv::Entry as TsvEntry;
 pub use trie::{ArchivedTree, NodeRef, OwnedTree, Tree};
 
