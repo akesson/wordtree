@@ -340,3 +340,23 @@ fn is_start_of() {
         assert!(!crate::is_start_of(typed, word), "{typed} {word}");
     }
 }
+
+#[test]
+fn without_accents() {
+    for (text, expected) in [
+        ("Élevée", "elevee"),
+        ("e\u{301}te\u{301}", "ete"),
+        ("ŁÓDŹ", "lodz"),
+        ("d’Eau", "d'eau"),
+        // the accent of the first letter is a character of its own
+        ("ọ\u{300}nà", "ona"),
+        ("İstanbul", "istanbul"),
+        // these are other letters
+        ("한국", "한국"),
+        ("が", "が"),
+        ("कि", "कि"),
+        ("", ""),
+    ] {
+        assert_eq!(crate::without_accents(text), expected, "{text}");
+    }
+}

@@ -13,7 +13,7 @@ use super::NodeRef;
 use ledger::{KeepDecision, SearchDecision};
 use maxarr::{MaxArr, MaxVal};
 use similar::{Compare, SimilarNode};
-pub use similar::{is_start_of, plain_text};
+pub use similar::{is_start_of, plain_text, without_accents};
 pub use suggestion::Suggestion;
 
 pub type LedgerLine = ledger::LedgerLine;

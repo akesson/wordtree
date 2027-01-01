@@ -27,13 +27,18 @@ fn base_letter(c: char) -> char {
         if is_first {
             base = part;
         } else {
-            // Not the letters of a Korean syllable, the vowels of the scripts of India (0) or the
-            // marks that make another Japanese letter (8). Accents are from 200.
-            only_accents &= canonical_combining_class(part) >= 200;
+            // not the letters of a Korean syllable
+            only_accents &= is_accent(part);
         }
         is_first = false;
     });
     if only_accents { base } else { c }
+}
+
+/// One that is a character of its own
+fn is_accent(c: char) -> bool {
+    // Not the vowels of the scripts of India (0) or the marks that make another Japanese letter (8)
+    canonical_combining_class(c) >= 200
 }
 
 /// `İ` is two characters in lower case
@@ -58,11 +63,17 @@ pub fn plain_text(text: &str) -> String {
     text.chars().map(plain).collect()
 }
 
+/// The text in lower case and without accents, with one kind of apostrophe and hyphen: `elevee` for `Élevée`. Words that are
+/// sorted by it have `éléphant` and `elevator` near each other, as they are found by [`is_start_of`].
+pub fn without_accents(text: &str) -> String {
+    let letters = text.nfc().filter(|c| !is_accent(*c));
+    letters.map(base_letter).collect()
+}
+
 /// If the text could be the start of the word. Upper case doesn't matter and accents can be left out:
 /// `eleve` and `élè` are the start of `élève`, but `é` isn't the start of `ensemble`. The last letter
 /// can be unfinished, as `한구` when `한국` is typed.
 pub fn is_start_of(typed: &str, word: &str) -> bool {
-    let is_accent = |c: char| canonical_combining_class(c) >= 200;
     let mut word = word.nfd().peekable();
     // the Turkish upper case of `i`, where the dot isn't an accent
     let typed = typed.chars().map(|c| if c == 'İ' { 'i' } else { c });
