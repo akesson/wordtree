@@ -162,7 +162,8 @@ from its number.
 | ------------------------------------------ | ----------------------------------------------- |
 | letter                                     | 1 byte per node, 2 for those that aren't common |
 | last sibling, has children, word, folder   | 1 bit per node each, and 1/7 for counting them  |
-| highest percentile of the words below      | 1 byte per node that has children               |
+| highest percentile of the words below      | 1 byte per node with at least 4 words below     |
+| has a highest percentile                   | 1 bit per node that has children, and 1/7       |
 | percentile                                 | 2 bytes per word                                |
 
 - The [bits](src/trie/bits.rs) have a count for each 448 of them, and the
@@ -171,13 +172,15 @@ from its number.
 - The highest percentile below a node is rounded up to a multiple of 4, for example 997 to
   1000. So the walk below never skips a word, but can look at a few more. Where the exact one
   decides what is suggested, it's looked up in the children.
+- Most nodes only have a few words below, such as the `s` of `hous`. Those have no highest
+  percentile, as it's as fast to look at the words.
 
 The highest percentile of the words below powers the
 [pruning-radix-trie](https://towardsdatascience.com/the-pruning-radix-trie-a-radix-trie-on-steroids-412807f77abc)
 walk: a subtree whose best percentile can't beat the current top-k is skipped.
 
-English takes 6.6 MiB, and 3.5 MB when compressed with zstd. Before, with 8 bytes per node and
-5 per word, it was 21.1 MiB, and suggestions were about 15% faster.
+English takes 5.3 MiB, and 2.7 MB when compressed with zstd. With 8 bytes per node and 5 per
+word it was 21.1 MiB, and suggestions were about 20% faster.
 
 ## Edit distance
 

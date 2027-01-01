@@ -141,6 +141,11 @@ impl ArchivedTree {
             .get(self.has_highest.count_before(parent))?;
         Some(u16::from(*highest) * ROUNDED_TO)
     }
+
+    #[cfg(test)]
+    pub(super) fn stored_highest(&self) -> usize {
+        self.highest_below.len()
+    }
 }
 
 impl ArchivedTree {

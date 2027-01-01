@@ -301,6 +301,21 @@ fn random_trees_have_the_same_words_as_a_map() {
 }
 
 #[test]
+fn only_nodes_with_several_words_store_the_highest_percentile() {
+    let words = ["abc", "abcd", "abe", "xy", "xyz", "xyza", "xyzb", "xyzc"];
+    let words = words.into_iter().zip([7, 9, 5, 3, 1, 8, 2, 6]);
+    let words: Vec<_> = words
+        .map(|(word, percentile)| (word.to_string(), percentile))
+        .collect();
+    check(&words);
+    let mut builder = crate::Builder::new();
+    builder.add_words(words.iter().map(|(w, p)| (w.as_str(), *p)).collect());
+    let (tree, _) = builder.to_owned_tree();
+    // below `x` and `xy`, but not below `a`, `ab`, `abc` and `xyz`
+    assert_eq!(tree.stored_highest(), 2);
+}
+
+#[test]
 fn many_different_letters() {
     let letters = (0x4E00..0x4E00 + 1000).filter_map(char::from_u32);
     let words: Vec<_> = letters.map(|c| (format!("{c}a{c}"), 5)).collect();
