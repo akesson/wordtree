@@ -189,7 +189,8 @@ Which nodes have a highest percentile is a choice between size and speed, here f
 | also the first one of each small group of words | 5.6 MiB | 10 µs           |
 | only those with at least 4 words below          | 5.3 MiB | 48 µs           |
 
-The last one is used. Corrections and longer texts take less than 15% more time than with the first one.
+The last one is used. Corrections take the same time as with the first one, and completing longer
+texts almost the same.
 
 ## Edit distance
 
